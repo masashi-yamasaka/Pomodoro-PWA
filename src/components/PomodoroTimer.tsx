@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { pushDataLayerEvent } from '../lib/gtm';
 import { setWhiteNoiseVolume, startWhiteNoise, stopWhiteNoise } from '../lib/whiteNoise';
 
 type SessionPhase = 'noise' | 'silent';
@@ -132,6 +133,9 @@ export default function PomodoroTimer() {
   const timerView = getTimerViewModel(timerState);
 
   function completeTimer() {
+    pushDataLayerEvent('pomodoro_complete', {
+      totalRounds: settings.totalRounds,
+    });
     setTimerState({
       phase: 'noise',
       status: 'idle',
@@ -143,6 +147,13 @@ export default function PomodoroTimer() {
   }
 
   function switchToSilentPhase() {
+    pushDataLayerEvent('pomodoro_break_start', {
+      round: currentRound,
+      phase: 'silent',
+      totalRounds: settings.totalRounds,
+      noiseMinutes: settings.noiseMinutes,
+      silentMinutes: settings.silentMinutes,
+    });
     setTimerState({
       phase: 'silent',
       status: 'running',
@@ -152,6 +163,13 @@ export default function PomodoroTimer() {
   }
 
   function switchToNoisePhase(nextRound: number) {
+    pushDataLayerEvent('pomodoro_round_start', {
+      round: nextRound,
+      phase: 'noise',
+      totalRounds: settings.totalRounds,
+      noiseMinutes: settings.noiseMinutes,
+      silentMinutes: settings.silentMinutes,
+    });
     setCurrentRound(nextRound);
     setTimerState({
       phase: 'noise',
@@ -256,6 +274,14 @@ export default function PomodoroTimer() {
 
     if (timerState.status === 'idle') {
       const nextRemaining = settings.noiseMinutes * 60;
+      pushDataLayerEvent('pomodoro_start', {
+        round: currentRound,
+        phase: 'noise',
+        totalRounds: settings.totalRounds,
+        noiseMinutes: settings.noiseMinutes,
+        silentMinutes: settings.silentMinutes,
+        volume: settings.volume,
+      });
       setTimerState({
         phase: 'noise',
         status: 'running',
@@ -267,6 +293,14 @@ export default function PomodoroTimer() {
     }
 
     if (timerState.status === 'paused' && timerState.phase === 'noise') {
+      pushDataLayerEvent('pomodoro_resume', {
+        round: currentRound,
+        phase: timerState.phase,
+        remainingSeconds,
+        totalRounds: settings.totalRounds,
+        noiseMinutes: settings.noiseMinutes,
+        silentMinutes: settings.silentMinutes,
+      });
       phaseEndAtRef.current = Date.now() + remainingSeconds * 1000;
       setTimerState({
         phase: 'noise',
@@ -277,6 +311,14 @@ export default function PomodoroTimer() {
     }
 
     if (timerState.status === 'paused' && timerState.phase === 'silent') {
+      pushDataLayerEvent('pomodoro_resume', {
+        round: currentRound,
+        phase: timerState.phase,
+        remainingSeconds,
+        totalRounds: settings.totalRounds,
+        noiseMinutes: settings.noiseMinutes,
+        silentMinutes: settings.silentMinutes,
+      });
       phaseEndAtRef.current = Date.now() + remainingSeconds * 1000;
       setTimerState({
         phase: 'silent',
@@ -292,9 +334,19 @@ export default function PomodoroTimer() {
     stopWhiteNoise();
 
     const endAt = phaseEndAtRef.current;
+    let pausedRemainingSeconds = remainingSeconds;
     if (endAt) {
-      setRemainingSeconds(Math.max(0, Math.ceil((endAt - Date.now()) / 1000)));
+      pausedRemainingSeconds = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+      setRemainingSeconds(pausedRemainingSeconds);
     }
+    pushDataLayerEvent('pomodoro_pause', {
+      round: currentRound,
+      phase: timerState.phase,
+      remainingSeconds: pausedRemainingSeconds,
+      totalRounds: settings.totalRounds,
+      noiseMinutes: settings.noiseMinutes,
+      silentMinutes: settings.silentMinutes,
+    });
     phaseEndAtRef.current = null;
 
     setTimerState({
@@ -304,6 +356,13 @@ export default function PomodoroTimer() {
   };
 
   const handleReset = () => {
+    pushDataLayerEvent('pomodoro_reset', {
+      round: currentRound,
+      phase: timerState.phase,
+      totalRounds: settings.totalRounds,
+      noiseMinutes: settings.noiseMinutes,
+      silentMinutes: settings.silentMinutes,
+    });
     setTimerState({
       phase: 'noise',
       status: 'idle',
