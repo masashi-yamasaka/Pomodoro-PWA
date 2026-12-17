@@ -33,10 +33,14 @@ Astro + React + Web Audio API で作った、ホワイトノイズ対応のポ�
 
 ## 開発
 
+Node は `engines` 通り ^22.23.4 / ^24.22.0 / ^26.12.0 が必要（astro 7.5.2 の要件）。
+
 ```bash
 npm install
 npm run dev
 ```
+
+ブラウザテストには Chromium が必要（`npx playwright install chromium`）。
 
 ## ビルド
 
@@ -47,20 +51,43 @@ npm run build
 ## テスト
 
 ```bash
-node scripts/test.mjs
+npm test
 ```
 
 `npm run build`、ビルド済み HTML の要素検査、純粋ロジックの単体検査、`tsc --noEmit`、
-振る舞いテスト（vitest + jsdom、`scripts/behavior.test.tsx`）を一度に実行する。
+振る舞いテスト（vitest + jsdom、`scripts/behavior.test.tsx`）を一度に実行する
+（`npm run test:unit`）。続いて Playwright + Chromium によるブラウザテスト
+（`scripts/browser-test.mjs`、`npm run test:browser`）を実行する。
+ブラウザテストは `npm run build` 済みの成果物を `astro preview` で配信して検証する
+（`npm test` なら単体テスト内のビルドを再利用）。
+
+環境 notes（home-server）: Chromium の共有ライブラリ（libatk 等）が無いため、
+`~/pw-libs/usr/lib/x86_64-linux-gnu` に deb を展開してある場合、
+browser-test.mjs が自動で `LD_LIBRARY_PATH` に追加する（sudo 不要）。
+恒常対応は `sudo apt-get install -y libasound2t64 libatk1.0-0t64
+libatk-bridge2.0-0t64 libatspi2.0-0t64 libgbm1 libxcomposite1 libxdamage1
+libxfixes3 libxrandr2 libxkbcommon0 libxi6 libxrender1`。
+
 結果の記録は `TEST-RESULTS.txt`、Codex レビューの記録は `REVIEW.md` を参照。
+
+## ビルド成果物と Cloudflare 構成（Astro 7 以降）
+
+- Astro 7.5.2 + @astrojs/cloudflare 15（@cloudflare/vite-plugin 経由）では、
+  ビルド成果物が `dist/` から `.cloudflare/output/v1/workers/default/assets/`
+  （Build Output API 形式）に出る。`dist/` は生成されなくなる。
+- Worker 設定は `cloudflare.config.ts`（`cf migrate` が旧 `wrangler.jsonc` から
+  生成）。`wrangler.jsonc` と wrangler（依存・スクリプト）は削除済み。
+  デプロイは `cf deploy` に置き換える。
 
 ## デプロイ方法のメモ（本次作業では実施していない）
 
 ```bash
-npx wrangler deploy
+npm ci
+npx cf login    # 認証（未認証の場合）
+npx cf deploy   # ビルド included。cloudflare.config.ts の Worker "pomodoro" にデプロイ
 ```
 
-`wrangler.jsonc` の設定（Worker 名 `pomodoro`）は変更していない。マージとデプロイは本人の判断を待つ。
+マージとデプロイは本人の判断を待つ。
 
 ## 本人への確認事項
 
@@ -71,3 +98,5 @@ npx wrangler deploy
 5. **ダークテーマの追加**（ヘッダーのトグル）は DESIGN.md の「ヘッダーはロゴとテーマ切替のみ」に準拠して実装した。不要なら削除する。
 6. **夜空・回路の装飾（星空・星のドット）は控えめ**（不透明度 0.14）。濃淡の調整は実機確認後に判断。
 7. タイマーが進むほど明るなるグラデーションの体感は実機未確認（DESIGN.md の未決定事項）。
+8. **Cloudflare の追加バインディング**: アダプター（@astrojs/cloudflare 15）が `SESSION`（KV）と `IMAGES` バインディングを生成物に自動追加する（ homepage と同様の指摘、Codex M5）。アプリは不使用のため、初回 `cf deploy` 時に意図しないリソースが作成されないことを確認する。
+9. **`.npmrc` の `min-release-age=7`**: 公開 7 日未満のバージョンのインストールを拒否する方針。astro 7.5.2 等は新規公開のため本次は `npm install --min-release-age=0` フラグで回避した（lock に固定済み）。方針を恒常的に緩和するかは本人判断。

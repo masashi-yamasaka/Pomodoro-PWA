@@ -4,6 +4,12 @@
 
 White Loop（ホワイトノイズ集中ポモドーロタイマー）のデザインを、夜明けテーマの新デザインに書き換えます。仕様は /srv/muse/white-loop/DESIGN.md と動作モックに準拠。
 
+あわせて **Astro 6.3.1 → 7.5.2 へのアップグレードと Cloudflare 構成の移行**（wrangler → cf 1.1.0）を行います。
+
+- Astro 7 + @astrojs/cloudflare 15（@cloudflare/vite-plugin 経由）ではビルド成果物が `dist/` から `.cloudflare/output/v1/workers/default/assets/`（Build Output API 形式）に出ます。テストスクリプトは新出力先に対応済み
+- `cf migrate` が生成した `cloudflare.config.ts`（旧 wrangler.jsonc と等価: Worker 名 pomodoro、compatibilityDate 2026-05-12、global_fetch_strictly_public、observability、ASSETS バインディング）に置き換え、wrangler（wrangler.jsonc・依存）を削除。デプロイは `cf deploy`
+- Vite 8 対応: overrides（vite ^7）削除、vitest.config.ts の esbuild.jsx 削除（oxc 既定）
+
 - ライトモード既定（Recipe 082 冬の風物）。ダーク（Recipe 068 満月の夜）はヘッダーのトグルで選択可
 - フォント: Noto Sans JP（本文）／Noto Sans Mono（タイマー数字・数値）。Google Fonts 経由（従来方式維持）
 - モードタブ「集中／短い休憩／長い休憩」（25分／5分／15分）。長い休憩は 15 分固定
@@ -14,8 +20,8 @@ White Loop（ホワイトノイズ集中ポモドーロタイマー）のデザ�
 
 ## テスト
 
-`node scripts/test.mjs` → 18/18 成功（ビルド・HTML 検査・ロジック検査・型チェック・vitest 振る舞いテスト 9 ケース）。
-テストの正当性は意図的な破壊（modeDurationSeconds・formatTime）で失敗を確認して復元済み。詳細: TEST-RESULTS.txt
+`npm test`（単体 `node scripts/test.mjs` → 18/18 成功 + Playwright ブラウザテスト `node scripts/browser-test.mjs` → 28/28 成功、クリーン状態から検証）。
+テストの正当性は意図的な破壊（formatTime のゼロ埋め削除 → 単体 3 FAIL 検出、モードタブの disabled 削除 → ブラウザ 1 FAIL 検出）で失敗を確認して復元済み。詳細: TEST-RESULTS.txt
 
 ## Codex レビュー
 
@@ -29,4 +35,4 @@ White Loop（ホワイトノイズ集中ポモドーロタイマー）のデザ�
 
 ## 未実施（意図的）
 
-- main へのマージ、wrangler deploy は行っていない
+- main へのマージ、PR のマージ、デプロイ（`cf deploy`）は行っていない

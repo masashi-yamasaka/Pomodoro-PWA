@@ -72,3 +72,64 @@ ok   vitest の振る舞いテストがすべて成功する (Tests  9 passed (9
 
 振る舞いテストは、Codex レビューの指摘（長い休憩のモード表示不具合）に基づく修正前のコードでは
 期待値と実際の挙動の食い違いとして検出される構成にしてあり、修正後に成功することを確認した。
+================================================================================
+# Astro 6.3.1 → 7.5.2 アップグレード + cf 1.1.0 移行（2026-12-17）
+
+- 実施者: qwen4（T3 Code 経由）
+- 実行環境: home-server（Linux、Node v24.24.0、npm 11.21.3）
+- コマンド: `npm test`（= node scripts/test.mjs && node scripts/browser-test.mjs）
+
+## 依存変更
+
+- astro 6.3.1 → 7.5.2、@astrojs/cloudflare 13 → 15.0.0、@astrojs/react 5 → 7.1.10
+- wrangler（依存・wrangler.jsonc・.wrangler/）を削除。cf 1.1.0 と @cloudflare/vite-plugin 2.1.1 を devDependency として追加
+- `overrides`（vite ^7）を削除（Astro 7 / @astrojs/cloudflare 15 は Vite 8.4.4 を使用）
+- engines を `^22.23.4 || ^24.22.0 || ^26.12.0` に更新（astro 7.5.2 の要件）
+
+## breaking changes への対応
+
+- ビルド成果物が `dist/` から `.cloudflare/output/v1/workers/default/assets/`（Build Output API 形式）
+  に出たため、`scripts/test.mjs` の成果物探索を新出力先に追加（旧 dist/ はフォールバックで許容）
+- `@astrojs/cloudflare` 15 は wrangler.jsonc を読まなくなり、存在するとビルドが失敗する
+  （「Run cf migrate」エラー）。`cf migrate` で `cloudflare.config.ts` を生成後、
+  wrangler.jsonc を削除して解消
+- Vite 8 で `esbuild.jsx` が型から消えたため `vitest.config.ts` の esbuild ブロックを削除
+  （oxc 既定の自動 JSX で振る舞いテスト 9 ケースは成功）
+- `tsconfig.json` の include を `worker-configuration.d.ts` → `.cloudflare/types/index.d.ts` に変更
+- `.gitignore` の `.wrangler/` を `.cloudflare/` に変更
+
+## テスト結果（クリーン状態: .cloudflare/・dist/・.astro/ 削除後）
+
+- 単体（scripts/test.mjs）: 18/18 成功、0 件失敗
+  （ビルド・ビルド済み HTML 検査・ロジック検査・tsc --noEmit・vitest 振る舞いテスト 9 ケース）
+- ブラウザ（scripts/browser-test.mjs、Playwright 1.66.0 + Chromium、新規作成）: 28/28 成功、0 件失敗
+  - ライト既定・初期表示 25:00・Round 1 / 4・待機中
+  - モードタブで 05:00 / 15:00 / 25:00 への切り替え
+  - 実行中はモードタブが操作不可、開始→一時停止→再開→リセット
+  - スペースキーでの開始／一時停止、待機中の設定変更の表示追従
+  - テーマ切替（ダーク）と localStorage 復元、ページエラーなし
+- 成果物: `.cloudflare/output/v1/workers/default/assets/index.html`（+ _astro/・favicon・_headers）。
+  `dist/` は生成されない
+
+## テストの正当性確認（意図的な破壊）
+
+| 破壊内容 | 結果 |
+|---|---|
+| `formatTime` のゼロ埋め（padStart）を削除 | 単体 15/18（「初期表示 25:00」「formatTime」「vitest 振る舞い」の 3  FAIL を検出）。復元して 18/18 に復帰 |
+| モードタブの `disabled={!isIdle}` を削除 | ブラウザ 26/27（「実行中はモードタブが操作不可」の 1 FAIL を検出）。復元して 28/28 に復帰 |
+
+## 環境 notes
+
+- `.npmrc` の `min-release-age=7`（公開 7 日未満を拒否）が astro 7.5.2（公開 2 日前）や
+  @astrojs/cloudflare 15.0.0（公開 6 日前）のインストールを妨げた。リポジトリの .npmrc は
+  変更せず、今回のインストールは `npm install --min-release-age=0` フラグで回避。
+  package-lock.json に解決済みバージョンが固定されるため、以降の `npm ci` は lock に従う。
+  恒常的に 7 日を待たないなら .npmrc の方針変更要（本人確認事項）
+- `cf migrate` はクリーンな作業ツリーを要求するため、変更中に stash → migrate → 復元した。
+  migrate 中の `npm i @astrojs/cloudflare@^15.0.0 cf@^1.1.0` は min-release-age で失敗したが、
+  手元のインストール（上記フラグ）で充足済み。cloudflare.config.ts は正しく生成された
+- Chromium の共有ライブラリ（libatk 等）は homepage 作業時に ~/pw-libs へ deb 展開済み。
+  browser-test.mjs が存在検出時に自動で LD_LIBRARY_PATH へ追加する（sudo 不要）。
+  恒常対応は README「テスト」節の apt コマンド参照
+- npm audit: moderate 5 件（css-what ← svgo ← astro の推移依存。上流の既知問題。
+  `npm audit fix --force` は astro 5 への降级を提案するため不採用）

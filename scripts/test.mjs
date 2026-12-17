@@ -71,15 +71,34 @@ function findHtmlFiles(dir, acc = []) {
   return acc;
 }
 
-const htmlFiles = buildOk ? findHtmlFiles(join(root, 'dist')) : [];
-const indexHtmlPath = htmlFiles.find((f) => f.endsWith('index.html'));
-check('dist に index.html がある', () => {
-  if (!indexHtmlPath) {
-    throw new Error(`HTML が見つからない: ${htmlFiles.join(', ') || 'なし'}`);
+// ビルド成果物のディレクトリを解決する。
+// Astro 7 + @astrojs/cloudflare 15（@cloudflare/vite-plugin 経由）では成果物が
+// .cloudflare/output/v1/workers/default/assets/（Build Output API 形式）に出る。
+// 旧構成（Astro 6 の dist/client など）もフォールバックで許容する。
+function resolveOutDir() {
+  const candidates = [
+    join(root, '.cloudflare', 'output', 'v1', 'workers', 'default', 'assets'),
+    join(root, 'dist'),
+  ];
+  for (const dir of candidates) {
+    if (findHtmlFiles(dir).some((f) => f.endsWith('index.html'))) {
+      return dir;
+    }
   }
-  return indexHtmlPath;
+  return null;
+}
+
+const outDir = buildOk ? resolveOutDir() : null;
+check('ビルド成果物に index.html がある', () => {
+  if (!outDir) {
+    throw new Error('index.html が見つからない（.cloudflare/output/... および dist/）');
+  }
+  return outDir.replace(root + '/', '');
 });
 
+const htmlFiles = outDir ? findHtmlFiles(outDir) : [];
+
+const indexHtmlPath = htmlFiles.find((f) => f.endsWith('index.html'));
 const indexHtml = indexHtmlPath ? readFileSync(indexHtmlPath, 'utf8') : '';
 
 // 2. ビルド済み HTML の内容検査（ビルド失敗時は古い生成物で誤検査しないためスキップ）
