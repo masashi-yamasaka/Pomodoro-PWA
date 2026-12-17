@@ -1,0 +1,74 @@
+# テスト結果記録
+
+- 実施日: 2026-12-17
+- 実施者: qwen4（T3 Code 経由）
+- 実行環境: home-server（Linux、Node v24.24.0）
+- コマンド: `node scripts/test.mjs`
+
+## テストスクリプトの概要
+
+`scripts/test.mjs` は以下を一括で検査する。
+
+1. `npm run build`（Astro 6.3.1 + Cloudflare Workers adapter）の成功
+2. ビルド済み HTML（`dist/client/index.html`）に必要な要素の存在
+   - モードタブ（集中／短い休憩／長い休憩）
+   - タイマー初期表示 25:00、Round 1 / 4、待機中
+   - 開始／リセットボタン
+   - ホワイトノイズ時間・無音時間・繰り返し回数・音量の入力（音量既定値 0.08）
+   - Noto Sans JP / Noto Sans Mono の読み込み
+   - 装飾レイヤーの aria-hidden
+3. 純粋ロジック（`src/lib/pomodoro.ts`）の入出力
+   - formatTime（25:00 / 05:00 / 15:00 ほか）
+   - モード別秒数（集中 1500 秒・短い休憩 300 秒・長い休憩 900 秒）
+   - 進行率（端点・合計 0 の保護・NaN 検出）
+4. TypeScript 型チェック（`tsc --noEmit`、typescript 5 を devDependency として追加）
+5. 振る舞いテスト（vitest + jsdom + Testing Library、`scripts/behavior.test.tsx`、9 ケース）
+   - 初期表示（25:00、Round 1 / 4、待機中）
+   - モードタブで 05:00 / 15:00 への切り替え
+   - 実行中はモードタブが操作不可
+   - 集中 → 休憩 → 次ラウンドの自動進行、最終ラウンドで完了して待機へ戻る
+   - 一時停止／再開／リセット（ホワイトノイズの停止を含む）
+   - 手動の長い休憩はホワイトノイズを流さず、ラウンドを進めずに待機へ戻る
+   - 設定の localStorage 保存（デバウンス後）
+   - スペースキーでの開始／一時停止
+
+## 最終実行結果（修正後・本番相当）
+
+```
+--- build ---
+ok   npm run build が成功する (exit 0)
+ok   dist に index.html がある (dist/client/index.html)
+--- built html ---
+ok   タイトル「White Loop」がある
+ok   モードタブ（集中／短い休憩／長い休憩）がある
+ok   タイマー初期表示 25:00 がある
+ok   開始／リセットボタンがある
+ok   ホワイトノイズ時間・無音時間・繰り返し回数・音量の入力がある
+ok   音量スライダーの既定値が 0.08 である (0.08)
+ok   Noto Sans JP / Noto Sans Mono を読み込んでいる
+ok   進捗の回路線と装飾レイヤーが aria-hidden である
+ok   待機中の状態文言がある
+--- logic ---
+ok   formatTime: 25分 → "25:00"、5分 → "05:00"、15分 → "15:00"
+ok   modeDurationSeconds: 既定設定で集中 1500 秒・短い休憩 300 秒・長い休憩 900 秒
+ok   LONG_BREAK_MINUTES は 15
+ok   progressRatio: 端点と中間、合計 0 の保護
+ok   MODE_LABELS: 集中／短い休憩／長い休憩
+--- typecheck ---
+ok   tsc --noEmit が成功する (exit 0)
+--- behavior (vitest) ---
+ok   vitest の振る舞いテストがすべて成功する (Tests  9 passed (9))
+
+結果: 18/18 件成功、0 件失敗
+```
+
+## テストの正当性確認（意図的な破壊）
+
+| 破壊内容 | 結果 |
+|---|---|
+| `modeDurationSeconds` の focus を `noiseMinutes * 60` → `noiseMinutes` に変更 | FAIL「modeDurationSeconds: 集中 1500 秒」が検出（16/17） |
+| `formatTime` のゼロ埋めを削除 | FAIL「初期表示 25:00」「formatTime」の 2 件が検出（15/17） |
+| 両方を元に戻す | 18/18 成功（vitest 追加後） |
+
+振る舞いテストは、Codex レビューの指摘（長い休憩のモード表示不具合）に基づく修正前のコードでは
+期待値と実際の挙動の食い違いとして検出される構成にしてあり、修正後に成功することを確認した。

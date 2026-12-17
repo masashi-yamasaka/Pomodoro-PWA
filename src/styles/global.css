@@ -1,14 +1,42 @@
+/* White Loop — 夜明けテーマ
+ *
+ * パレットはホームページの Recipe 068 満月の夜（ダーク）と Recipe 082 冬の風物（ライト）を基調。
+ * ライトが既定。ダークは <html data-theme="dark"> で切り替える。
+ * 余白は 4px 基準: 4 / 8 / 12 / 16 / 24 / 32 / 48 / 64 / 96 / 128。
+ */
+
 :root {
-  --bg-sand: #f4eee1;
-  --card: rgba(252, 247, 237, 0.88);
-  --ink: #1f1d18;
-  --accent: #0d6761;
-  --accent-2: #b65423;
-  --line: rgba(31, 29, 24, 0.16);
+  --color-night: #f7fafc; /* ページ背景。新雪 */
+  --color-slate: #ffffff; /* サーフェス */
+  --color-star: #ae2b2d; /* 主アクセント。酉の市 */
+  --color-signal: #525457; /* 副アクセント。冬至 */
+  --color-text: #1c2222; /* 本文 */
+  --color-dawn: #c2410c; /* 夜明けのアクセント */
+  --color-dawn-soft: #e8b4b8; /* 夜明けの淡い色 */
+  --color-line: rgba(28, 34, 34, 0.14); /* 1px の回路線（装飾） */
+  --color-border: rgba(28, 34, 34, 0.5); /* 入力欄・副ボタン罫線。UI 部品の識別に 3:1 相当以上を狙う */
+  --color-primary-text: #f7fafc; /* 主ボタン上の文字 */
+  --font-body: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', sans-serif;
+  --font-mono: 'Noto Sans Mono', 'M PLUS 1 Code', monospace;
+}
+
+:root[data-theme='dark'] {
+  --color-night: #002b40; /* 満月の夜 */
+  --color-slate: #1d4b69; /* サーフェス。ミッドナイト */
+  --color-star: #f4f2db; /* ムーンライト */
+  --color-signal: #6cb2d3; /* ブレイキングドーン */
+  --color-text: #d9e5e5; /* フォグ */
+  --color-dawn: #f2a65a; /* 夜明けのアクセント */
+  --color-dawn-soft: #e8b4b8;
+  --color-line: rgba(217, 229, 229, 0.16);
+  --color-border: rgba(217, 229, 229, 0.5);
+  --color-primary-text: #002b40;
 }
 
 * {
   box-sizing: border-box;
+  margin: 0;
+  padding: 0;
 }
 
 html,
@@ -19,151 +47,368 @@ body {
 
 body {
   min-height: 100vh;
-  color: var(--ink);
+  background: var(--color-night);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.8;
+  background-image:
+    radial-gradient(600px 300px at 15% 0%, rgba(194, 65, 12, 0.1), transparent 60%),
+    radial-gradient(500px 300px at 85% 10%, rgba(82, 84, 87, 0.08), transparent 60%);
+  background-attachment: fixed;
+}
+
+:root[data-theme='dark'] body {
+  background-image:
+    radial-gradient(600px 300px at 15% 0%, rgba(242, 166, 90, 0.12), transparent 60%),
+    radial-gradient(500px 300px at 85% 10%, rgba(108, 178, 211, 0.1), transparent 60%);
+}
+
+/* 夜明けグラデーションのオーバーレイ。集中の進行に合わせてopacityを上げる（React が制御）。 */
+.dawn-sky {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0;
   background:
-    radial-gradient(80rem 50rem at -10% -10%, rgba(232, 171, 95, 0.48), transparent 65%),
-    radial-gradient(65rem 40rem at 100% 0%, rgba(13, 103, 97, 0.22), transparent 62%),
-    linear-gradient(165deg, var(--bg-sand), #f9f4ea 44%, #efe6d1 100%);
-  font-family: 'M PLUS 1', 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', sans-serif;
+    radial-gradient(900px 420px at 50% 0%, rgba(194, 65, 12, 0.16), transparent 65%),
+    radial-gradient(700px 320px at 15% 10%, rgba(232, 180, 184, 0.14), transparent 60%);
+  transition: opacity 1s linear;
 }
 
-main {
-  width: min(980px, 92vw);
+:root[data-theme='dark'] .dawn-sky {
+  background:
+    radial-gradient(900px 420px at 50% 0%, rgba(242, 166, 90, 0.2), transparent 65%),
+    radial-gradient(700px 320px at 15% 10%, rgba(232, 180, 184, 0.12), transparent 60%);
+}
+
+/* 装飾の星空。スクリーンリーダーから隠す（aria-hidden はコンポーネント側）。 */
+.stars {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0.14;
+  background-image:
+    radial-gradient(1px 1px at 20% 20%, var(--color-text), transparent),
+    radial-gradient(1px 1px at 70% 15%, var(--color-text), transparent),
+    radial-gradient(1.5px 1.5px at 40% 35%, var(--color-text), transparent),
+    radial-gradient(1px 1px at 85% 40%, var(--color-text), transparent),
+    radial-gradient(1px 1px at 10% 60%, var(--color-text), transparent),
+    radial-gradient(1px 1px at 55% 10%, var(--color-text), transparent);
+}
+
+.wrap {
+  max-width: 680px;
   margin: 0 auto;
-  padding: 3rem 0 4rem;
+  padding: 64px 24px 96px;
 }
 
-.hero {
-  margin-bottom: 1.75rem;
+/* ヘッダー: ロゴとテーマ切替のみ。 */
+.site-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  margin-bottom: 64px;
 }
 
-.hero h1 {
-  font-size: clamp(2rem, 4.4vw, 3.5rem);
-  line-height: 1.05;
-  margin: 0;
-  letter-spacing: 0.01em;
-}
-
-.hero p {
-  font-size: clamp(0.98rem, 2.1vw, 1.2rem);
-  max-width: 48ch;
-}
-
-.timer-shell {
-  border: 1px solid var(--line);
-  background: var(--card);
-  border-radius: 28px;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  padding: clamp(1rem, 2.2vw, 1.8rem);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.08);
-}
-
-.timer-status-card {
-  background: linear-gradient(130deg, rgba(13, 103, 97, 0.95), rgba(182, 84, 35, 0.92));
-  color: #f9f5ee;
-  border-radius: 20px;
-  padding: clamp(1rem, 2.2vw, 1.5rem);
-  margin-bottom: 1rem;
-}
-
-.eyebrow {
-  margin: 0;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 0.75rem;
-  opacity: 0.85;
-}
-
-.timer-status-card h2 {
-  margin: 0.25rem 0 0;
-  font-size: clamp(1.2rem, 2.5vw, 1.8rem);
-}
-
-.countdown {
-  font-family: 'Space Mono', 'M PLUS 1 Code', monospace;
-  font-size: clamp(2.2rem, 8.2vw, 5rem);
-  margin: 0.45rem 0;
+.site-header h1 {
+  font-size: clamp(24px, 3.5vw, 32px);
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: 0.02em;
 }
 
-.round {
-  margin: 0;
-  font-size: 1rem;
+.h1-accent {
+  color: var(--color-dawn);
 }
 
-.controls-grid {
-  display: grid;
-  gap: 0.85rem;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 0.7rem;
-}
-
-label {
+.header-side {
   display: flex;
-  flex-direction: column;
-  font-weight: 600;
-  gap: 0.35rem;
-  font-size: 0.94rem;
+  align-items: baseline;
+  gap: 16px;
 }
 
-input {
-  width: 100%;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  padding: 0.66rem 0.75rem;
-  background: rgba(255, 255, 255, 0.82);
-  color: var(--ink);
-  font: inherit;
+.tag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--color-signal);
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 
-input[type='range'] {
-  padding: 0.5rem 0;
+.theme-toggle {
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  color: var(--color-signal);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  height: 44px;
+  padding: 0 16px;
+  cursor: pointer;
+  transition: transform 80ms ease, opacity 80ms ease;
 }
 
-.button-row {
+.theme-toggle:active {
+  transform: scale(0.97);
+}
+
+/* モードタブ: 背景は透明。現在地は signal 色のノードで示す。罫線で囲まない。 */
+.modes {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-top: 1rem;
+  gap: 32px;
+  margin-bottom: 48px;
 }
 
-.button-row button:first-child {
-  min-width: 6.5em;
-}
-
-button {
+.modes .mode {
+  background: none;
   border: 0;
-  border-radius: 999px;
-  padding: 0.62rem 1.1rem;
+  color: var(--color-signal);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  padding: 8px 0;
+  min-height: 44px;
+  cursor: pointer;
+  position: relative;
+}
+
+.modes .mode.active {
+  color: var(--color-text);
+}
+
+.modes .mode.active::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: var(--color-signal);
+}
+
+.modes .mode:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+/* タイマー */
+.timer {
+  text-align: left;
+  margin-bottom: 16px;
+}
+
+.timer-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--color-signal);
+  text-transform: uppercase;
+  margin-bottom: 16px;
+}
+
+.timer-label b {
+  color: var(--color-star);
+  font-weight: 500;
+}
+
+.time {
+  font-family: var(--font-mono);
+  font-size: clamp(64px, 12vw, 120px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 秒の変わり目: 数字は変わるときだけ 140ms でフェードする。 */
+.time-value {
+  display: inline-block;
+  animation: time-fade 140ms ease-out;
+}
+
+@keyframes time-fade {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.round {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--color-signal);
+  margin-top: 16px;
+}
+
+/* 進捗は 1px の回路線 + ノード。集中=夜明け色、休憩=signal 色。 */
+.progress {
+  height: 1px;
+  background: var(--color-line);
+  margin: 32px 0 48px;
+  position: relative;
+}
+
+.progress i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 1px;
+  width: 0;
+  background: linear-gradient(90deg, var(--color-signal), var(--color-dawn));
+  transition: width 0.6s ease;
+}
+
+.progress i::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-dawn);
+}
+
+/* 操作ボタン */
+.actions {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 64px;
+}
+
+.btn {
+  height: 44px;
+  padding: 0 24px;
+  border-radius: 2px;
+  font-family: var(--font-body);
+  font-size: 14px;
   font-weight: 700;
   cursor: pointer;
-  font: inherit;
-  color: #f8f5ee;
-  background: var(--accent);
-  transition: transform 120ms ease, opacity 120ms ease;
+  border: 0;
+  transition: transform 80ms ease, opacity 80ms ease;
 }
 
-button:nth-of-type(2) {
-  background: #215b86;
+.btn:active {
+  transform: scale(0.97);
 }
 
-button:hover:not(:disabled) {
-  transform: translateY(-1px);
-}
-
-button:disabled {
+.btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-@media (max-width: 720px) {
-  .controls-grid {
+.btn-primary {
+  background: var(--color-dawn);
+  color: var(--color-primary-text);
+}
+
+.btn-secondary {
+  background: transparent;
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+}
+
+/* 設定 */
+.settings {
+  margin-bottom: 48px;
+}
+
+.settings h2 {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: var(--color-signal);
+  text-transform: uppercase;
+  font-weight: 500;
+  margin-bottom: 24px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+
+.field label {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+.field input[type='number'] {
+  width: 100%;
+  height: 44px;
+  background: var(--color-slate);
+  border: 1px solid var(--color-border);
+  border-radius: 2px;
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  padding: 0 12px;
+}
+
+.field input[type='number']:disabled {
+  opacity: 0.45;
+}
+
+.field input[type='range'] {
+  width: 100%;
+  accent-color: var(--color-dawn);
+  height: 44px;
+}
+
+.field .val {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-signal);
+}
+
+/* フッター */
+.site-footer {
+  margin-top: 96px;
+  color: var(--color-signal);
+  font-size: 14px;
+}
+
+.site-footer p + p {
+  margin-top: 8px;
+}
+
+/* モーション低減: グラデーションの変化と出現・フェードアニメーションを無効化。 */
+@media (prefers-reduced-motion: reduce) {
+  .dawn-sky,
+  .progress i,
+  .btn,
+  .theme-toggle {
+    transition: none;
+  }
+
+  .time-value {
+    animation: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .grid {
     grid-template-columns: 1fr;
   }
 
-  main {
-    padding-top: 2rem;
+  .wrap {
+    padding: 48px 20px 64px;
+  }
+
+  .site-header {
+    margin-bottom: 48px;
   }
 }

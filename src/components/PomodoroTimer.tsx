@@ -1,6 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pushDataLayerEvent } from '../lib/gtm';
 import { setWhiteNoiseVolume, startWhiteNoise, stopWhiteNoise } from '../lib/whiteNoise';
+import {
+  formatTime,
+  modeDurationSeconds,
+  progressRatio,
+  MODE_LABELS,
+  LONG_BREAK_MINUTES,
+  type TimerMode,
+} from '../lib/pomodoro';
 
 type SessionPhase = 'noise' | 'silent';
 type TimerStatus = 'idle' | 'running' | 'paused';
@@ -10,16 +18,12 @@ type TimerState =
   | { status: 'idle'; phase: 'noise' }
   | { status: ActiveStatus; phase: SessionPhase };
 
-type TimerViewModel = {
-  title: string;
-  description: string;
-};
-
 type Settings = {
   noiseMinutes: number;
   silentMinutes: number;
   totalRounds: number;
   volume: number;
+  longBreakMinutes: number;
 };
 
 const SETTINGS_KEY = 'white-loop-settings-v1';
@@ -33,6 +37,7 @@ const defaultSettings: Settings = {
   silentMinutes: 5,
   totalRounds: 4,
   volume: DEFAULT_VOLUME,
+  longBreakMinutes: LONG_BREAK_MINUTES,
 };
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -50,6 +55,7 @@ function normalizeSettings(settings: Partial<Settings>): Settings {
     silentMinutes: clamp(settings.silentMinutes, MIN_MINUTES, MAX_MINUTES, defaultSettings.silentMinutes),
     totalRounds: clamp(settings.totalRounds, 1, 99, defaultSettings.totalRounds),
     volume: clamp(settings.volume, 0, MAX_VOLUME, defaultSettings.volume),
+    longBreakMinutes: clamp(settings.longBreakMinutes, MIN_MINUTES, MAX_MINUTES, defaultSettings.longBreakMinutes),
   };
 }
 
@@ -80,39 +86,29 @@ function saveSettings(settings: Settings): void {
   window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-function formatTime(totalSeconds: number): string {
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
-function getTimerViewModel(state: TimerState): TimerViewModel {
+function getStatusLabel(state: TimerState): string {
   switch (state.status) {
     case 'idle':
-      return {
-        title: '待機中',
-        description: '作業セッションを開始できます。',
-      };
-
+      return '待機中';
     case 'paused':
-      return {
-        title: '一時停止中',
-        description:
-          state.phase === 'noise'
-            ? '作業セッションを一時停止しています。'
-            : '休憩セッションを一時停止しています。',
-      };
+      return '一時停止中';
+    case 'running':
+      return state.phase === 'noise' ? '集中中' : '休憩中';
+  }
+}
 
+function getHint(state: TimerState): string {
+  switch (state.status) {
+    case 'idle':
+      return '作業セッションを開始できます。';
+    case 'paused':
+      return state.phase === 'noise'
+        ? '作業セッションを一時停止しています。'
+        : '休憩セッションを一時停止しています。';
     case 'running':
       return state.phase === 'noise'
-        ? {
-            title: '作業中',
-            description: '作業セッション中です。',
-          }
-        : {
-            title: '休憩中',
-            description: '休憩セッション中です。',
-          };
+        ? '集中しています。'
+        : '休憩セッション中です。';
   }
 }
 
@@ -125,12 +121,32 @@ export default function PomodoroTimer() {
   });
   const [currentRound, setCurrentRound] = useState(1);
   const [remainingSeconds, setRemainingSeconds] = useState(() => settings.noiseMinutes * 60);
+  // 待機中に表示しているモード。モードタブで切り替える。
+  const [idleMode, setIdleMode] = useState<TimerMode>('focus');
+  // 実行中・一時停止中のモード。長い休憩の表示と進捗率の計算に使う。
+  const [activeTimerMode, setActiveTimerMode] = useState<TimerMode>('focus');
 
   const intervalRef = useRef<number | null>(null);
   const phaseEndAtRef = useRef<number | null>(null);
+  // 手動で選んだ休憩モードのカウントダウン中かどうか（終了時にラウンドを進めず待機へ戻すため）。
+  const manualBreakRef = useRef(false);
 
   const isRunning = timerState.status === 'running';
-  const timerView = getTimerViewModel(timerState);
+  const isIdle = timerState.status === 'idle';
+
+  // タブの現在地。待機中は選択モード、実行中は実際のモードに追従する。
+  const activeMode: TimerMode = isIdle ? idleMode : activeTimerMode;
+
+  const statusLabel = getStatusLabel(timerState);
+  const hint = getHint(timerState);
+
+  const timeText = useMemo(() => formatTime(remainingSeconds), [remainingSeconds]);
+
+  // 現在のモードの合計秒数（進行率・夜明けグラデーションの計算に使う）。
+  const totalSeconds = modeDurationSeconds(activeMode, settings);
+  const progress = progressRatio(totalSeconds, remainingSeconds);
+  // 夜明けのグラデーション: 集中は進行に合わせて明るく、休憩時は落ち着かせる。
+  const dawnOpacity = activeMode === 'focus' ? progress : progress * 0.25;
 
   function completeTimer() {
     pushDataLayerEvent('pomodoro_complete', {
@@ -140,8 +156,11 @@ export default function PomodoroTimer() {
       phase: 'noise',
       status: 'idle',
     });
+    setIdleMode('focus');
     setCurrentRound(1);
+    setActiveTimerMode('focus');
     phaseEndAtRef.current = null;
+    manualBreakRef.current = false;
     setRemainingSeconds(settings.noiseMinutes * 60);
     stopWhiteNoise();
   }
@@ -158,6 +177,7 @@ export default function PomodoroTimer() {
       phase: 'silent',
       status: 'running',
     });
+    setActiveTimerMode('short');
     setRemainingSeconds(settings.silentMinutes * 60);
     phaseEndAtRef.current = Date.now() + settings.silentMinutes * 60 * 1000;
   }
@@ -175,9 +195,21 @@ export default function PomodoroTimer() {
       phase: 'noise',
       status: 'running',
     });
+    setActiveTimerMode('focus');
     setRemainingSeconds(settings.noiseMinutes * 60);
     phaseEndAtRef.current = Date.now() + settings.noiseMinutes * 60 * 1000;
     startWhiteNoise(settings.volume);
+  }
+
+  // 手動で選んだ休憩モードのカウントダウン終了時。ラウンドは進めず待機へ戻す。
+  function completeManualBreak() {
+    setTimerState({
+      phase: 'noise',
+      status: 'idle',
+    });
+    manualBreakRef.current = false;
+    setRemainingSeconds(modeDurationSeconds(idleMode, settings));
+    stopWhiteNoise();
   }
 
   function updateSettings(patch: Partial<Settings>) {
@@ -206,8 +238,8 @@ export default function PomodoroTimer() {
   useEffect(() => {
     if (timerState.status !== 'idle') return;
 
-    setRemainingSeconds(settings.noiseMinutes * 60);
-  }, [settings.noiseMinutes, timerState.status]);
+    setRemainingSeconds(modeDurationSeconds(idleMode, settings));
+  }, [settings.noiseMinutes, settings.silentMinutes, settings.longBreakMinutes, idleMode, timerState.status]);
 
   useEffect(() => {
     if (!isRunning) {
@@ -226,6 +258,12 @@ export default function PomodoroTimer() {
       setRemainingSeconds(nextRemaining);
 
       if (nextRemaining > 0) return;
+
+      // 手動休憩モードの終了
+      if (manualBreakRef.current) {
+        completeManualBreak();
+        return;
+      }
 
       if (timerState.phase === 'noise') {
         stopWhiteNoise();
@@ -258,7 +296,7 @@ export default function PomodoroTimer() {
         intervalRef.current = null;
       }
     };
-  }, [isRunning, timerState.phase, currentRound, settings]);
+  }, [isRunning, timerState.phase, currentRound, settings, idleMode]);
 
   useEffect(() => {
     return () => {
@@ -269,26 +307,41 @@ export default function PomodoroTimer() {
     };
   }, []);
 
-  const handleStart = () => {
+  const handleStart = useCallback(() => {
     if (isRunning) return;
 
     if (timerState.status === 'idle') {
-      const nextRemaining = settings.noiseMinutes * 60;
-      pushDataLayerEvent('pomodoro_start', {
-        round: currentRound,
-        phase: 'noise',
-        totalRounds: settings.totalRounds,
-        noiseMinutes: settings.noiseMinutes,
-        silentMinutes: settings.silentMinutes,
-        volume: settings.volume,
-      });
+      if (idleMode === 'focus') {
+        const nextRemaining = settings.noiseMinutes * 60;
+        pushDataLayerEvent('pomodoro_start', {
+          round: currentRound,
+          phase: 'noise',
+          totalRounds: settings.totalRounds,
+          noiseMinutes: settings.noiseMinutes,
+          silentMinutes: settings.silentMinutes,
+          volume: settings.volume,
+        });
+        setTimerState({
+          phase: 'noise',
+          status: 'running',
+        });
+        setActiveTimerMode('focus');
+        setRemainingSeconds(nextRemaining);
+        phaseEndAtRef.current = Date.now() + nextRemaining * 1000;
+        startWhiteNoise(settings.volume);
+        return;
+      }
+
+      // 手動の休憩モード（短い休憩・長い休憩）。ホワイトノイズは流さない。
+      const nextRemaining = modeDurationSeconds(idleMode, settings);
+      manualBreakRef.current = true;
       setTimerState({
-        phase: 'noise',
+        phase: 'silent',
         status: 'running',
       });
+      setActiveTimerMode(idleMode);
       setRemainingSeconds(nextRemaining);
       phaseEndAtRef.current = Date.now() + nextRemaining * 1000;
-      startWhiteNoise(settings.volume);
       return;
     }
 
@@ -326,7 +379,7 @@ export default function PomodoroTimer() {
       });
       return;
     }
-  };
+  }, [isRunning, timerState.status, timerState.phase, idleMode, settings, currentRound, remainingSeconds]);
 
   const handlePause = () => {
     if (!isRunning) return;
@@ -367,93 +420,207 @@ export default function PomodoroTimer() {
       phase: 'noise',
       status: 'idle',
     });
+    setIdleMode('focus');
     setCurrentRound(1);
+    setActiveTimerMode('focus');
     setRemainingSeconds(settings.noiseMinutes * 60);
     phaseEndAtRef.current = null;
+    manualBreakRef.current = false;
     stopWhiteNoise();
   };
 
+  const handleSelectMode = (mode: TimerMode) => {
+    // 実行中・一時停止中はタブを操作できない。待機中のみ切り替え可能。
+    if (!isIdle) return;
+    setIdleMode(mode);
+  };
+
+  // スペースキーで開始／一時停止（フォーム要素にフォーカスがあるときはブラウザ標準に委ねる）。
+  // ハンドラは ref 経由で参照し、リスナーはマウント時に1回だけ登録する。
+  const toggleRef = useRef<() => void>(() => {});
+  toggleRef.current = () => {
+    if (isRunning) {
+      handlePause();
+    } else {
+      handleStart();
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat) return;
+
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') {
+        return;
+      }
+
+      event.preventDefault();
+      toggleRef.current();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
+
   return (
-    <section className="timer-shell">
-      <div className="timer-status-card">
-        <p className="eyebrow">Current Session</p>
-        <h2>{timerView.title}</h2>
-        <p>{timerView.description}</p>
-        <p className="countdown">{formatTime(remainingSeconds)}</p>
-        <p className="round">
-          Round {Math.min(currentRound, settings.totalRounds)} / {settings.totalRounds}
-        </p>
+    <>
+      <div
+        className="dawn-sky"
+        aria-hidden="true"
+        style={{ opacity: dawnOpacity }}
+      />
+      <div className="stars" aria-hidden="true" />
+
+      <div className="wrap">
+        <header className="site-header">
+          <h1>
+            White <span className="h1-accent">Loop</span>
+          </h1>
+          <div className="header-side">
+            <span className="tag">Dawn — 夜明け</span>
+            <button
+              type="button"
+              className="theme-toggle"
+              aria-label="テーマを切り替え（ライト／ダーク）"
+              onClick={() => {
+                const root = document.documentElement;
+                const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+                root.setAttribute('data-theme', next);
+                try {
+                  window.localStorage.setItem('white-loop-theme', next);
+                } catch {
+                  // localStorage が使えない環境では切り替えのみ
+                }
+              }}
+            >
+              ライト／ダーク
+            </button>
+          </div>
+        </header>
+
+        <nav className="modes" aria-label="モード切替">
+          {(Object.keys(MODE_LABELS) as TimerMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className={activeMode === mode ? 'mode active' : 'mode'}
+              aria-pressed={activeMode === mode}
+              disabled={!isIdle}
+              onClick={() => handleSelectMode(mode)}
+            >
+              {MODE_LABELS[mode]}
+            </button>
+          ))}
+        </nav>
+
+        <div className="timer">
+          <p className="timer-label">
+            Current session — <b>{statusLabel}</b>
+          </p>
+          <p className="time">
+            <span key={timeText} className="time-value">
+              {timeText}
+            </span>
+          </p>
+          <p className="round">
+            {`Round ${Math.min(currentRound, settings.totalRounds)} / ${settings.totalRounds}`}
+            &nbsp;·&nbsp; {hint}
+          </p>
+        </div>
+
+        <div className="progress" aria-hidden="true">
+          <i style={{ width: `${progress * 100}%` }} />
+        </div>
+
+        <div className="actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={isRunning ? handlePause : handleStart}
+          >
+            {isRunning ? '一時停止' : timerState.status === 'idle' ? '開始' : '再開'}
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={handleReset}>
+            リセット
+          </button>
+        </div>
+
+        <section className="settings">
+          <h2>White noise</h2>
+          <div className="grid">
+            <div className="field">
+              <label htmlFor="noise-minutes">ホワイトノイズ時間（分）</label>
+              <input
+                id="noise-minutes"
+                type="number"
+                min={1}
+                max={180}
+                value={settings.noiseMinutes}
+                disabled={isRunning}
+                onChange={(event) =>
+                  updateSettings({ noiseMinutes: Number(event.target.value) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="silent-minutes">無音時間（分）</label>
+              <input
+                id="silent-minutes"
+                type="number"
+                min={1}
+                max={180}
+                value={settings.silentMinutes}
+                disabled={isRunning}
+                onChange={(event) =>
+                  updateSettings({ silentMinutes: Number(event.target.value) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="total-rounds">繰り返し回数</label>
+              <input
+                id="total-rounds"
+                type="number"
+                min={1}
+                max={99}
+                value={settings.totalRounds}
+                disabled={isRunning}
+                onChange={(event) =>
+                  updateSettings({ totalRounds: Number(event.target.value) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="volume">
+                音量 <span className="val">{settings.volume.toFixed(2)}</span>
+              </label>
+              <input
+                id="volume"
+                type="range"
+                min={0}
+                max={MAX_VOLUME}
+                step={0.01}
+                value={settings.volume}
+                onChange={(event) =>
+                  updateSettings({ volume: Number(event.target.value) })
+                }
+              />
+            </div>
+          </div>
+        </section>
+
+        <footer className="site-footer">
+          <p>ホワイトノイズを用いたポモドーロタイマーです。</p>
+          <p>タイマーが進むほど、画面は夜から夜明けへ少しずつ明るくなります。</p>
+        </footer>
       </div>
-
-      <div className="controls-grid">
-        <label>
-          ホワイトノイズ時間（分）
-          <input
-            type="number"
-            min={1}
-            max={180}
-            value={settings.noiseMinutes}
-            disabled={isRunning}
-            onChange={(event) =>
-              updateSettings({ noiseMinutes: Number(event.target.value) })
-            }
-          />
-        </label>
-
-        <label>
-          無音時間（分）
-          <input
-            type="number"
-            min={1}
-            max={180}
-            value={settings.silentMinutes}
-            disabled={isRunning}
-            onChange={(event) =>
-              updateSettings({ silentMinutes: Number(event.target.value) })
-            }
-          />
-        </label>
-
-        <label>
-          繰り返し回数
-          <input
-            type="number"
-            min={1}
-            max={99}
-            value={settings.totalRounds}
-            disabled={isRunning}
-            onChange={(event) =>
-              updateSettings({ totalRounds: Number(event.target.value) })
-            }
-          />
-        </label>
-
-        <label>
-          音量
-          <input
-            type="range"
-            min={0}
-            max={MAX_VOLUME}
-            step={0.01}
-            value={settings.volume}
-            onChange={(event) =>
-              updateSettings({ volume: Number(event.target.value) })
-            }
-          />
-        </label>
-      </div>
-
-      <div className="button-row">
-        <button
-          type="button"
-          onClick={isRunning ? handlePause : handleStart}
-        >
-          {isRunning ? '一時停止' : timerState.status === 'idle' ? '開始' : '再開'}
-        </button>
-        <button type="button" onClick={handleReset}>
-          リセット
-        </button>
-      </div>
-    </section>
+    </>
   );
 }

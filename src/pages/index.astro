@@ -5,7 +5,7 @@ import '../styles/global.css';
 ---
 
 <!doctype html>
-<html lang="ja">
+<html lang="ja" data-theme="light">
 	<head>
 		<GoogleTagManager part="head" />
 		<meta charset="utf-8" />
@@ -16,20 +16,24 @@ import '../styles/global.css';
 		<link rel="preconnect" href="https://fonts.googleapis.com" />
 		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 		<link
-			href="https://fonts.googleapis.com/css2?family=M+PLUS+1:wght@400;500;700;800&family=Space+Mono:wght@400;700&display=swap"
+			href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+Mono:wght@400;500;700&display=swap"
 			rel="stylesheet"
 		/>
 		<title>White Loop</title>
+		<script is:inline>
+			// テーマ設定の復元（フラッシュ防止のため head で実行）。
+			try {
+				if (window.localStorage.getItem('white-loop-theme') === 'dark') {
+					document.documentElement.setAttribute('data-theme', 'dark');
+				}
+			} catch (e) {
+				// localStorage が使えない環境ではライトのまま
+			}
+		</script>
 	</head>
 	<body>
 		<GoogleTagManager part="noscript" />
 		<main>
-			<section class="hero">
-				<h1>White Loop</h1>
-				<p>
-					ホワイトノイズを用いたポモドーロタイマーです。
-				</p>
-			</section>
 			<PomodoroTimer client:load />
 		</main>
 	</body>
