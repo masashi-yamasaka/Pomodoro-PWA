@@ -15,6 +15,8 @@
  *   - スペースキーでの開始／一時停止（入力欄・ボタン外にフォーカスがあるとき）
  *   - 待機中にホワイトノイズ時間を変えると表示時間が追従する
  *   - フッターは説明 1 行のみ。時刻は tabular-nums で、フェードアニメーションが無い
+ *   - ヘッダーに「Dawn — 夜明け」の表示が無い。ヘッダーが詰まっている
+ *     （デスクトップ 1280px とモバイル 390px でモードタブの上端を測る）
  *   - 秒の変わり目で .time-value が再マウントされない
  *   - 表示秒・プログレス幅・夜明けの不透明度が同じ整数秒の進行率である
  *   - プログレスバーは width 1s linear。実行中は 1 秒以内に幅が複数回変化する
@@ -217,6 +219,16 @@ async function run() {
       const text = document.querySelector('.site-footer')?.textContent ?? '';
       return text.includes('ホワイトノイズを用いたポモドーロタイマーです。')
         && !text.includes('夜から夜明けへ');
+    }));
+    check('「Dawn — 夜明け」の表示がない', await page.evaluate(() => (
+      !document.body.innerText.includes('Dawn — 夜明け')
+      && document.querySelector('.tag') === null
+    )));
+    check('ヘッダーが詰まっている（デスクトップ）', await page.evaluate(() => {
+      const modes = document.querySelector('nav.modes');
+      if (!modes) return false;
+      // 変更前はモードタブの上端が 172px。詰めた後は 112px 前後（Web フォントの読み込みで前後する）。
+      return modes.getBoundingClientRect().top < 130;
     }));
     check('時刻は tabular-nums', await page.evaluate(() => (
       getComputedStyle(document.querySelector('.time')).fontVariantNumeric.includes('tabular-nums')
@@ -443,6 +455,23 @@ async function run() {
     await waitForTheme(false);
     check('再度トグルでライトに戻る',
       (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) !== 'dark');
+
+    console.log('--- ヘッダーの高さ（モバイル 390px） ---');
+    const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const mobilePage = await mobileContext.newPage();
+    mobilePage.on('pageerror', (err) => pageErrors.push(err.message));
+    await mobilePage.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await waitForIslandHydration(mobilePage);
+    check('モバイルでも「Dawn — 夜明け」の表示がない', await mobilePage.evaluate(() => (
+      !document.body.innerText.includes('Dawn — 夜明け')
+    )));
+    check('ヘッダーが詰まっている（モバイル）', await mobilePage.evaluate(() => {
+      const modes = document.querySelector('nav.modes');
+      if (!modes) return false;
+      // 変更前はモードタブの上端が 140px。詰めた後は 92px 前後。
+      return modes.getBoundingClientRect().top < 115;
+    }));
+    await mobileContext.close();
 
     check('ページエラーがない', pageErrors.length === 0, pageErrors.join(' | '));
 

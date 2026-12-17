@@ -489,7 +489,6 @@ export default function PomodoroTimer() {
             White <span className="h1-accent">Loop</span>
           </h1>
           <div className="header-side">
-            <span className="tag">Dawn — 夜明け</span>
             <button
               type="button"
               className="theme-toggle"
