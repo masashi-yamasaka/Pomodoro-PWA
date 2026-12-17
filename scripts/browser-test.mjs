@@ -17,6 +17,12 @@
  *   - フッターは説明 1 行のみ。時刻は tabular-nums で、フェードアニメーションが無い
  *   - ヘッダーに「Dawn — 夜明け」の表示が無い。ヘッダーが詰まっている
  *     （デスクトップ 1280px とモバイル 390px でモードタブの上端を測る）
+ *   - 1920×1080 と 1366×768 ではページ全体がスクロールなしで収まる
+ *     （scrollHeight <= innerHeight）。両ビューポートとモバイル 390×844 では
+ *     操作ボタンの下端がビューポート内にある
+ *   - 時刻は 64px 未満にしない。1920×1080 では 120px のまま
+ *   - 1366×768 では「長い休憩の間隔（ラウンド）」が 1 行のまま
+ *   - モバイル 390px では設定グリッドが 1 列のまま
  *   - 秒の変わり目で .time-value が再マウントされない
  *   - 表示秒・プログレス幅・夜明けの不透明度が同じ整数秒の進行率である
  *   - プログレスバーは width 1s linear。実行中は 1 秒以内に幅が複数回変化する
@@ -499,6 +505,94 @@ async function run() {
       return modes.getBoundingClientRect().top < 115;
     }));
     await mobileContext.close();
+
+    console.log('--- 1 画面への収まり ---');
+    // 中身がビューポートより短いとき scrollHeight は body の min-height: 100vh で
+    // innerHeight と一致する。はみ出すと scrollHeight の方が大きくなる。
+    const fitViewports = [
+      { width: 1920, height: 1080, wholePage: true, minTime: 120 },
+      { width: 1366, height: 768, wholePage: true, minTime: 64, labelOneLine: true },
+      { width: 390, height: 844, wholePage: false, minTime: 64, singleColumn: true },
+    ];
+    const fitContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const fitPage = await fitContext.newPage();
+    fitPage.on('pageerror', (err) => pageErrors.push(err.message));
+    try {
+      for (const vp of fitViewports) {
+        await fitPage.setViewportSize({ width: vp.width, height: vp.height });
+        // 連続して開くと component JS の応答が一度遅れることがある。1 回だけ読み直す。
+        let hydrated = false;
+        let hydrationError;
+        for (let attempt = 0; attempt < 2 && !hydrated; attempt += 1) {
+          try {
+            await fitPage.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+            await waitForIslandHydration(fitPage);
+            hydrated = true;
+          } catch (err) {
+            hydrationError = err;
+          }
+        }
+        if (!hydrated) throw hydrationError;
+        await fitPage.evaluate(() => document.fonts.ready);
+        const fit = await fitPage.evaluate(() => {
+        const actions = document.querySelector('.actions')?.getBoundingClientRect();
+        const time = document.querySelector('.time');
+        const label = document.querySelector('label[for="long-break-interval"]');
+        let labelLines = 0;
+        if (label) {
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          labelLines = range.getClientRects().length;
+        }
+        const columns = getComputedStyle(document.querySelector('.grid'))
+          .gridTemplateColumns.split(' ')
+          .filter(Boolean).length;
+          return {
+            scrollHeight: document.documentElement.scrollHeight,
+            innerHeight: window.innerHeight,
+            actionsTop: actions ? actions.top : null,
+            actionsBottom: actions ? actions.bottom : null,
+            timeFont: time ? parseFloat(getComputedStyle(time).fontSize) : 0,
+            labelLines,
+            columns,
+          };
+        });
+        const name = `${vp.width}×${vp.height}`;
+        if (vp.wholePage) {
+          check(
+            `${name} でページ全体がスクロールなしに収まる`,
+            fit.scrollHeight <= fit.innerHeight,
+            `scrollHeight=${fit.scrollHeight} innerHeight=${fit.innerHeight}`,
+          );
+        }
+        check(
+          `${name} で操作ボタンがスクロールなしで見える`,
+          fit.actionsTop !== null && fit.actionsTop >= 0 && fit.actionsBottom <= fit.innerHeight,
+          `actions ${fit.actionsTop}–${fit.actionsBottom} viewport ${fit.innerHeight}`,
+        );
+        check(
+          `${name} の時刻は ${vp.minTime}px 以上`,
+          fit.timeFont >= vp.minTime,
+          `${fit.timeFont}px`,
+        );
+        if (vp.labelOneLine) {
+          check(
+            `${name} で「長い休憩の間隔（ラウンド）」が折り返さない`,
+            fit.labelLines === 1,
+            `lines=${fit.labelLines}`,
+          );
+        }
+        if (vp.singleColumn) {
+          check(
+            `${name} では設定グリッドが 1 列`,
+            fit.columns === 1,
+            `columns=${fit.columns}`,
+          );
+        }
+      }
+    } finally {
+      await fitContext.close();
+    }
 
     check('ページエラーがない', pageErrors.length === 0, pageErrors.join(' | '));
 
