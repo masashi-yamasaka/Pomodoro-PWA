@@ -130,6 +130,8 @@ export default function PomodoroTimer() {
   const phaseEndAtRef = useRef<number | null>(null);
   // 手動で選んだ休憩モードのカウントダウン中かどうか（終了時にラウンドを進めず待機へ戻すため）。
   const manualBreakRef = useRef(false);
+  // ブラウザテストがクリック前に待つ印。SSR には出さず、コミット後の effect で付ける。
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const isRunning = timerState.status === 'running';
   const isIdle = timerState.status === 'idle';
@@ -218,6 +220,12 @@ export default function PomodoroTimer() {
       ...patch,
     }));
   }
+
+  useEffect(() => {
+    // イベントハンドラはコミット時に付く。この印はそれより後に付くので、
+    // サーバー描画だけの HTML とハイドレーション完了を区別できる。
+    rootRef.current?.setAttribute('data-hydrated', 'true');
+  }, []);
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => {
@@ -475,7 +483,7 @@ export default function PomodoroTimer() {
       />
       <div className="stars" aria-hidden="true" />
 
-      <div className="wrap">
+      <div className="wrap" ref={rootRef}>
         <header className="site-header">
           <h1>
             White <span className="h1-accent">Loop</span>

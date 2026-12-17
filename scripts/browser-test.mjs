@@ -15,6 +15,8 @@
  *   - スペースキーでの開始／一時停止（入力欄・ボタン外にフォーカスがあるとき）
  *   - 待機中にホワイトノイズ時間を変えると表示時間が追従する
  *   - ページエラーが出ないこと
+ *   - 操作前（初回表示とリロード後）にタイマー island のハイドレーション完了を待つこと
+ *   - コンポーネント JS を遅延させても、待ちの後にモード切替できること
  *
  * 環境 notes（home-server）:
  *   Chromium の共有ライブラリ（libatk 等）が無い場合がある。sudo 不要できるよう、
@@ -98,6 +100,79 @@ function startPreview() {
 const timeText = (page) => page.locator('.time-value').innerText();
 const statusLabel = (page) => page.locator('.timer-label b').innerText();
 
+// サーバー描画 HTML には無い印。useEffect で付くので、イベントハンドラ装着より後。
+const HYDRATED = '.wrap[data-hydrated="true"]';
+
+async function waitForIslandHydration(page) {
+  await page.waitForSelector(HYDRATED, { state: 'attached', timeout: 15000 });
+}
+
+// component-url の応答を止めたまま DOMContentLoaded まで進める。
+// 印がまだ無いことを確認してから解放し、待ちの後にクリックする。
+async function checkDelayedHydration(context, base, pageErrors) {
+  const html = await (await fetch(base + '/')).text();
+  check('サーバー HTML に data-hydrated が無い', !html.includes('data-hydrated'));
+  const componentPath = html.match(/component-url="([^"]+)"/)?.[1] ?? '';
+  check('island の component-url を読める', componentPath.startsWith('/'), componentPath || '(空)');
+  if (!componentPath.startsWith('/')) return;
+
+  const slow = await context.newPage();
+  slow.on('pageerror', (err) => pageErrors.push(err.message));
+  let releaseHold = () => {};
+  const hold = new Promise((resolve) => {
+    releaseHold = resolve;
+  });
+  let released = false;
+  const releaseOnce = () => {
+    if (released) return;
+    released = true;
+    releaseHold();
+  };
+  const safety = setTimeout(releaseOnce, 20000);
+  try {
+    await slow.route(`**${componentPath}`, async (route) => {
+      await hold;
+      await route.continue();
+    });
+    const gotoPromise = slow.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    const dcl = await Promise.race([
+      gotoPromise.then(() => 'ready'),
+      new Promise((resolve) => setTimeout(() => resolve('blocked'), 4000)),
+    ]);
+    if (dcl !== 'ready') {
+      releaseOnce();
+      await gotoPromise;
+      check(
+        'コンポーネント JS を止めても DOMContentLoaded が先に来る',
+        false,
+        'DOMContentLoaded が component-url の応答を待っていた',
+      );
+      return;
+    }
+    check(
+      'コンポーネント JS 到達前は data-hydrated が無い',
+      (await slow.locator(HYDRATED).count()) === 0,
+    );
+    releaseOnce();
+    await waitForIslandHydration(slow);
+    await slow.locator('nav.modes button.mode', { hasText: '短い休憩' }).click();
+    await slow.waitForFunction(
+      (t) => document.querySelector('.time-value')?.textContent === t,
+      '05:00',
+      { timeout: 5000 },
+    );
+    check(
+      'ハイドレーション待ちの後は遅延下でもモード切替できる',
+      (await slow.locator('.time-value').innerText()) === '05:00',
+      await slow.locator('.time-value').innerText(),
+    );
+  } finally {
+    clearTimeout(safety);
+    releaseOnce();
+    await slow.close();
+  }
+}
+
 async function run() {
   if (!existsSync(path.join(root, '.cloudflare/output/v1/workers/default/assets/index.html'))) {
     throw new Error('ビルド成果物がありません。先に npm run build を実行してください');
@@ -113,8 +188,15 @@ async function run() {
     const page = await context.newPage();
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
+    console.log('--- ハイドレーション遅延下でも待ちの後に操作できる ---');
+    // 先に行う。後からだと component JS がキャッシュされ、遅延が効かないことがある。
+    await checkDelayedHydration(context, BASE, pageErrors);
+
     console.log('--- 初期表示（ライト既定の夜明けテーマ） ---');
     await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    // クリックより前。遅い環境では DOMContentLoaded の時点で island が未ハイドレーションのことがある。
+    await waitForIslandHydration(page);
+    check('初回表示でハイドレーション完了を待った', (await page.locator(HYDRATED).count()) === 1);
     check('タイトル「White Loop」がある', (await page.locator('h1').innerText()).includes('White Loop'));
     check('ライトが既定（data-theme が null か light）',
       ['null', 'light'].includes(await page.evaluate(() => String(document.documentElement.getAttribute('data-theme')))));
@@ -238,6 +320,8 @@ async function run() {
     check('localStorage にテーマが保存される',
       (await page.evaluate(() => localStorage.getItem('white-loop-theme'))) === 'dark');
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForIslandHydration(page);
+    check('リロード後にハイドレーション完了を待った', (await page.locator(HYDRATED).count()) === 1);
     check('リロード後もダークが復元される',
       (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark');
     await page.locator('button.theme-toggle').click();

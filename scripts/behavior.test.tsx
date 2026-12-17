@@ -10,9 +10,11 @@
  * - 手動休憩（長い休憩）はホワイトノイズを流さず、ラウンドを進めずに待機へ戻る
  * - 設定の localStorage 保存（デバウンス後）
  * - スペースキーでの開始／一時停止
+ * - data-hydrated はサーバー描画に無く、マウント後に付く
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { renderToString } from 'react-dom/server';
 import PomodoroTimer from '../src/components/PomodoroTimer';
 import * as whiteNoise from '../src/lib/whiteNoise';
 
@@ -69,6 +71,14 @@ describe('初期表示', () => {
     expect(getRoundText()).toContain('Round 1 / 4');
     expect(document.body.textContent).toContain('待機中');
     expect(getPrimaryButtonText()).toBe('開始');
+  });
+
+  it('data-hydrated はサーバー描画には無く、マウント後の effect で付く', () => {
+    const html = renderToString(<PomodoroTimer />);
+    expect(html).not.toContain('data-hydrated');
+
+    render(<PomodoroTimer />);
+    expect(document.querySelector('.wrap')?.getAttribute('data-hydrated')).toBe('true');
   });
 });
 
