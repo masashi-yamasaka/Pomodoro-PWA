@@ -152,6 +152,12 @@ check('待機中の状態文言がある', () => {
   assertContains(indexHtml, '待機中', 'index.html');
   assertContains(indexHtml, 'Round 1 / 4', 'index.html');
 });
+check('フッターは説明 1 行のみ（夜明けの説明行は無い）', () => {
+  assertContains(indexHtml, 'ホワイトノイズを用いたポモドーロタイマーです。', 'index.html');
+  if (indexHtml.includes('夜から夜明けへ')) {
+    throw new Error('削除したフッター文言が index.html に残っている');
+  }
+});
 }
 
 // 3. 純粋ロジックのテスト（Node の type stripping で .ts を直接読み込む）

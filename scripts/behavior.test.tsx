@@ -11,6 +11,9 @@
  * - 設定の localStorage 保存（デバウンス後）
  * - スペースキーでの開始／一時停止
  * - data-hydrated はサーバー描画に無く、マウント後に付く
+ * - フッターは説明 1 行のみ
+ * - 秒の変わり目でも時刻要素を再マウントしない
+ * - 進行率と夜明けの不透明度は整数秒に同期し、250ms だけでは更新しない
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -42,6 +45,16 @@ function getPrimaryButtonText(): string {
   return screen.getByRole('button', { name: /開始|一時停止|再開/ }).textContent ?? '';
 }
 
+function getProgressWidthPercent(): number {
+  const el = document.querySelector('.progress i') as HTMLElement | null;
+  return parseFloat(el?.style.width ?? '');
+}
+
+function getDawnOpacity(): number {
+  const el = document.querySelector('.dawn-sky') as HTMLElement | null;
+  return parseFloat(el?.style.opacity ?? '');
+}
+
 function clickMode(label: string): void {
   fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}$`) }));
 }
@@ -71,6 +84,12 @@ describe('初期表示', () => {
     expect(getRoundText()).toContain('Round 1 / 4');
     expect(document.body.textContent).toContain('待機中');
     expect(getPrimaryButtonText()).toBe('開始');
+  });
+
+  it('フッターは説明を 1 行だけ出す', () => {
+    render(<PomodoroTimer />);
+    expect(document.body.textContent).toContain('ホワイトノイズを用いたポモドーロタイマーです。');
+    expect(document.body.textContent).not.toContain('夜から夜明けへ');
   });
 
   it('data-hydrated はサーバー描画には無く、マウント後の effect で付く', () => {
@@ -157,6 +176,35 @@ describe('集中セッションの進行', () => {
     fireEvent.click(screen.getByRole('button', { name: '再開' }));
     advance(60);
     expect(document.body.textContent).toContain('休憩中');
+  });
+
+  it('秒の変わり目でも時刻の要素を再マウントしない', () => {
+    render(<PomodoroTimer />);
+    const el = document.querySelector('.time-value');
+    fireEvent.click(screen.getByRole('button', { name: '開始' }));
+    advance(2);
+    expect(getTimeText()).toBe('00:58');
+    expect(document.querySelector('.time-value')).toBe(el);
+  });
+
+  it('進行率と夜明けの不透明度は整数秒に同期し、250ms だけでは更新しない', () => {
+    render(<PomodoroTimer />);
+    fireEvent.click(screen.getByRole('button', { name: '開始' }));
+
+    expect(getTimeText()).toBe('01:00');
+    expect(getProgressWidthPercent()).toBe(0);
+    expect(getDawnOpacity()).toBe(0);
+
+    advance(0.25);
+    expect(getTimeText()).toBe('01:00');
+    expect(getProgressWidthPercent()).toBe(0);
+    expect(getDawnOpacity()).toBe(0);
+
+    advance(0.75);
+    expect(getTimeText()).toBe('00:59');
+    const ratio = (60 - 59) / 60;
+    expect(getProgressWidthPercent()).toBeCloseTo(ratio * 100, 5);
+    expect(getDawnOpacity()).toBeCloseTo(ratio, 5);
   });
 
   it('リセットで待機状態に戻り、ホワイトノイズを止める', () => {

@@ -14,6 +14,11 @@
  *   - 開始 → 集中中 → 一時停止 → 再開 → リセットの状態遷移
  *   - スペースキーでの開始／一時停止（入力欄・ボタン外にフォーカスがあるとき）
  *   - 待機中にホワイトノイズ時間を変えると表示時間が追従する
+ *   - フッターは説明 1 行のみ。時刻は tabular-nums で、フェードアニメーションが無い
+ *   - 秒の変わり目で .time-value が再マウントされない
+ *   - 表示秒・プログレス幅・夜明けの不透明度が同じ整数秒の進行率である
+ *   - プログレスバーは width 1s linear。実行中は 1 秒以内に幅が複数回変化する
+ *   - prefers-reduced-motion ではプログレスの transition を無効にする
  *   - ページエラーが出ないこと
  *   - 操作前（初回表示とリロード後）にタイマー island のハイドレーション完了を待つこと
  *   - コンポーネント JS を遅延させても、待ちの後にモード切替できること
@@ -208,6 +213,17 @@ async function run() {
       return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
     }));
     check('タイマー初期表示 25:00', (await timeText(page)) === '25:00', await timeText(page));
+    check('フッターは説明 1 行のみ', await page.evaluate(() => {
+      const text = document.querySelector('.site-footer')?.textContent ?? '';
+      return text.includes('ホワイトノイズを用いたポモドーロタイマーです。')
+        && !text.includes('夜から夜明けへ');
+    }));
+    check('時刻は tabular-nums', await page.evaluate(() => (
+      getComputedStyle(document.querySelector('.time')).fontVariantNumeric.includes('tabular-nums')
+    )));
+    check('.time-value にフェードアニメーションが無い', await page.evaluate(() => (
+      getComputedStyle(document.querySelector('.time-value')).animationName === 'none'
+    )));
     check('待機中・Round 1 / 4 がある',
       (await statusLabel(page)) === '待機中'
       && (await page.locator('.round').innerText()).includes('Round 1 / 4'));
@@ -302,6 +318,105 @@ async function run() {
     await page.locator('#noise-minutes').fill('25');
     await page.locator('#noise-minutes').blur();
     check('25 に戻すと 25:00 になる', (await timeText(page)) === '25:00', await timeText(page));
+
+    console.log('--- ちらつき防止とプログレスの連続移動 ---');
+    await page.locator('#noise-minutes').fill('1');
+    await page.locator('#noise-minutes').blur();
+    await page.waitForFunction(
+      () => document.querySelector('.time-value')?.textContent === '01:00',
+      undefined,
+      { timeout: 5000 },
+    );
+    await page.evaluate(() => {
+      window.__timeNode = document.querySelector('.time-value');
+    });
+    await page.locator('button.btn-primary').click();
+    await page.waitForFunction(
+      () => document.querySelector('.time-value')?.textContent === '00:59',
+      undefined,
+      { timeout: 5000 },
+    );
+    check(
+      '秒の変わり目で .time-value が再マウントされない',
+      await page.evaluate(() => document.querySelector('.time-value') === window.__timeNode),
+    );
+    check('表示秒・プログレス・夜明けが同じ整数秒の進行率', await page.evaluate(() => {
+      const text = document.querySelector('.time-value')?.textContent ?? '';
+      const width = parseFloat(document.querySelector('.progress i')?.style.width ?? '');
+      const opacity = parseFloat(document.querySelector('.dawn-sky')?.style.opacity ?? '');
+      const expected = (60 - 59) / 60;
+      return text === '00:59'
+        && Number.isFinite(width)
+        && Number.isFinite(opacity)
+        && Math.abs(width / 100 - expected) < 1e-6
+        && Math.abs(opacity - expected) < 1e-6;
+    }));
+    const barMotion = await page.evaluate(() => {
+      const bar = getComputedStyle(document.querySelector('.progress i'));
+      return {
+        property: bar.transitionProperty,
+        duration: bar.transitionDuration,
+        timing: bar.transitionTimingFunction,
+      };
+    });
+    check(
+      'プログレスバーの transition は width 1s linear',
+      barMotion.property === 'width'
+        && (barMotion.duration === '1s' || barMotion.duration === '1.0s')
+        && barMotion.timing === 'linear',
+      JSON.stringify(barMotion),
+    );
+    const widths = await page.evaluate(async () => {
+      const el = document.querySelector('.progress i');
+      const samples = [];
+      for (let i = 0; i < 4; i += 1) {
+        samples.push(el.getBoundingClientRect().width);
+        await new Promise((resolve) => setTimeout(resolve, 180));
+      }
+      return samples;
+    });
+    const widthSpan = Math.max(...widths) - Math.min(...widths);
+    const widthIncreases = widths.filter((w, i) => i > 0 && w > widths[i - 1] + 0.3).length;
+    check(
+      '実行中は .progress i の幅が 1 秒以内に複数回変化する',
+      widthSpan > 1 && widthIncreases >= 2,
+      JSON.stringify(widths),
+    );
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const reducedDuration = await page.evaluate(
+      () => getComputedStyle(document.querySelector('.progress i')).transitionDuration,
+    );
+    check(
+      'prefers-reduced-motion ではプログレスの transition を無効にする',
+      reducedDuration === '0s',
+      reducedDuration,
+    );
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.locator('button.btn-secondary').click();
+    await page.waitForFunction(
+      () => !document.querySelector('#noise-minutes')?.disabled
+        && document.querySelector('.timer-label b')?.textContent === '待機中',
+      undefined,
+      { timeout: 5000 },
+    );
+    await page.locator('#noise-minutes').fill('25');
+    await page.locator('#noise-minutes').blur();
+    await page.waitForFunction(
+      () => {
+        if (document.querySelector('.time-value')?.textContent !== '25:00') return false;
+        // 保存は 300ms デバウンス。リロード前に 25 分が残っていないと、
+        // サーバー HTML（25:00）とクライアント初期状態が食い違う。
+        const raw = localStorage.getItem('white-loop-settings-v1');
+        if (!raw) return false;
+        try {
+          return JSON.parse(raw).noiseMinutes === 25;
+        } catch {
+          return false;
+        }
+      },
+      undefined,
+      { timeout: 5000 },
+    );
 
     console.log('--- テーマ切替と永続化 ---');
     // ハイドレーション完了前のクリックは無視され得るため、期待値の到達を待ってから検査する。

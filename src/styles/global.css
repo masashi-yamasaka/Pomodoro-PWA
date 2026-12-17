@@ -228,21 +228,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 秒の変わり目: 数字は変わるときだけ 140ms でフェードする。 */
-.time-value {
-  display: inline-block;
-  animation: time-fade 140ms ease-out;
-}
-
-@keyframes time-fade {
-  from {
-    opacity: 0.55;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 .round {
   font-family: var(--font-mono);
   font-size: 12px;
@@ -266,7 +251,8 @@ body {
   height: 1px;
   width: 0;
   background: linear-gradient(90deg, var(--color-signal), var(--color-dawn));
-  transition: width 0.6s ease;
+  /* 1秒ごとの目標幅を等速で補間する。夜明けオーバーレイ（opacity 1s linear）と同じ進度。 */
+  transition: width 1s linear;
 }
 
 .progress i::after {
@@ -381,21 +367,13 @@ body {
   font-size: 14px;
 }
 
-.site-footer p + p {
-  margin-top: 8px;
-}
-
-/* モーション低減: グラデーションの変化と出現・フェードアニメーションを無効化。 */
+/* モーション低減: グラデーションの変化と幅・ボタンの遷移を無効化する。 */
 @media (prefers-reduced-motion: reduce) {
   .dawn-sky,
   .progress i,
   .btn,
   .theme-toggle {
     transition: none;
-  }
-
-  .time-value {
-    animation: none;
   }
 }
 
