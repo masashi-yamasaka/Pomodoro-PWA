@@ -537,6 +537,23 @@ async function run() {
         await fitPage.evaluate(() => document.fonts.ready);
         const fit = await fitPage.evaluate(() => {
         const actions = document.querySelector('.actions')?.getBoundingClientRect();
+        // 操作ボタン 2 個がそれぞれ表示され、ビューポート内に収まっていること。
+        // 容器の矩形だけでは、display: none の容器が top=0・bottom=0 の
+        // 0 サイズ矩形を返して素通りしてしまうため、ボタン単位で判定する。
+        const buttons = [...document.querySelectorAll('.actions button')];
+        const actionsVisible = buttons.length === 2 && buttons.every((button) => {
+          const rect = button.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          return (
+            style.visibility === 'visible'
+            && rect.width > 0
+            && rect.height > 0
+            && rect.top >= 0
+            && rect.bottom <= window.innerHeight
+            && rect.left >= 0
+            && rect.right <= window.innerWidth
+          );
+        });
         const time = document.querySelector('.time');
         const label = document.querySelector('label[for="long-break-interval"]');
         // 折り返しの有無は、ラベルの高さを 1 行の高さで割って数える。
@@ -555,6 +572,7 @@ async function run() {
             innerHeight: window.innerHeight,
             actionsTop: actions ? actions.top : null,
             actionsBottom: actions ? actions.bottom : null,
+            actionsVisible,
             timeFont: time ? parseFloat(getComputedStyle(time).fontSize) : 0,
             labelLines,
             columns,
@@ -570,8 +588,8 @@ async function run() {
         }
         check(
           `${name} で操作ボタンがスクロールなしで見える`,
-          fit.actionsTop !== null && fit.actionsTop >= 0 && fit.actionsBottom <= fit.innerHeight,
-          `actions ${fit.actionsTop}–${fit.actionsBottom} viewport ${fit.innerHeight}`,
+          fit.actionsVisible === true,
+          `actions ${fit.actionsTop}–${fit.actionsBottom} viewport ${fit.innerHeight} buttonsVisible=${fit.actionsVisible}`,
         );
         check(
           `${name} の時刻は ${vp.minTime}px 以上`,
