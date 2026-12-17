@@ -16,6 +16,9 @@ pnpm-debug.log*
 # environment variables
 .env
 .env.production
+.env.local
+.dev.vars*
+!.dev.vars.example
 
 # macOS-specific files
 .DS_Store
@@ -23,7 +26,7 @@ pnpm-debug.log*
 # jetbrains setting folder
 .idea/
 
-# Cloudflare Wrangler local state
-.wrangler/
+# Cloudflare (cf / @cloudflare/vite-plugin) local state and build output
+.cloudflare/
 
 .vscode/

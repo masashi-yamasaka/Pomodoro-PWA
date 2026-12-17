@@ -1,0 +1,350 @@
+#!/usr/bin/env node
+/**
+ * White Loop（redesign-dawn）のブラウザテスト（Playwright + Chromium）。
+ *
+ * 実行: npm run test:browser（または npm test の後半）
+ * 前提: npm run build 済み（成果物 .cloudflare/output/v1/workers/default/assets/）。
+ *       Chromium は npx playwright install chromium で導入済みであること。
+ *
+ * 検証内容（ビルド済み成果物を astro preview で配信し、実ブラウザで操作する）:
+ *   - ライト既定の夜明けテーマで初期表示される（25:00、Round 1 / 4、待機中）
+ *   テーマ切替（ライト／ダーク）と localStorage での復元
+ *   - モードタブで集中 25:00 ／ 短い休憩 05:00 ／ 長い休憩 15:00 に切り替わる
+ *   - 実行中はモードタブが操作不可になる
+ *   - 開始 → 集中中 → 一時停止 → 再開 → リセットの状態遷移
+ *   - スペースキーでの開始／一時停止（入力欄・ボタン外にフォーカスがあるとき）
+ *   - 待機中にホワイトノイズ時間を変えると表示時間が追従する
+ *   - ページエラーが出ないこと
+ *   - 操作前（初回表示とリロード後）にタイマー island のハイドレーション完了を待つこと
+ *   - コンポーネント JS を遅延させても、待ちの後にモード切替できること
+ *
+ * 環境 notes（home-server）:
+ *   Chromium の共有ライブラリ（libatk 等）が無い場合がある。sudo 不要できるよう、
+ *   ~/pw-libs/usr/lib/x86_64-linux-gnu に deb を展開してある場合、このスクリプトが
+ *   自動で LD_LIBRARY_PATH に追加する。恒常対応は
+ *   sudo apt-get install -y libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64
+ *     libatspi2.0-0t64 libgbm1 libxcomposite1 libxdamage1 libxfixes3 libxrandr2
+ *     libxkbcommon0 libxi6 libxrender1
+ */
+
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 4399;
+
+// Chromium の共有ライブラリを ~/pw-libs に deb 展開済みなら LD_LIBRARY_PATH に追加する。
+const pwLibs = path.join(homedir(), 'pw-libs', 'usr', 'lib', 'x86_64-linux-gnu');
+if (process.platform === 'linux' && existsSync(pwLibs)) {
+  process.env.LD_LIBRARY_PATH = pwLibs
+    + (process.env.LD_LIBRARY_PATH ? ':' + process.env.LD_LIBRARY_PATH : '');
+}
+
+let passed = 0;
+let failed = 0;
+function check(name, ok, detail = '') {
+  if (ok) {
+    passed += 1;
+    console.log(`ok   ${name}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail ? `: ${detail}` : ''}`);
+  }
+}
+
+function stopPreview() {
+  // Astro 7 の astro preview はデーモンとして常驻する。kill では止まらないため
+  // 公式の stop コマンドで止める（起動前と終了後の両方で呼ぶ）。
+  const r = spawnSync(process.execPath, [path.join(root, 'node_modules/astro/bin/astro.mjs'), 'preview', 'stop'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  if (r.status !== 0) {
+    console.log(`NOTE  astro preview stop が失敗 (exit=${r.status}): ${(r.stderr || '').trim()}`);
+  }
+}
+
+function startPreview() {
+  return new Promise((resolve, reject) => {
+    stopPreview();
+    const child = spawn('npm', ['run', 'preview', '--', '--host', '127.0.0.1', '--port', String(PORT)], {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let buf = '';
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      reject(new Error(`preview timeout\n${buf}`));
+    }, 30000);
+    const onData = (chunk) => {
+      buf += chunk.toString();
+      const ready = buf.match(/http:\/\/127\.0\.0\.1:\d+/);
+      if (ready) {
+        clearTimeout(timer);
+        resolve({ child, base: ready[0] });
+      }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('exit', (code) => {
+      clearTimeout(timer);
+      reject(new Error(`preview exited ${code}\n${buf}`));
+    });
+  });
+}
+
+const timeText = (page) => page.locator('.time-value').innerText();
+const statusLabel = (page) => page.locator('.timer-label b').innerText();
+
+// サーバー描画 HTML には無い印。useEffect で付くので、イベントハンドラ装着より後。
+const HYDRATED = '.wrap[data-hydrated="true"]';
+
+async function waitForIslandHydration(page) {
+  await page.waitForSelector(HYDRATED, { state: 'attached', timeout: 15000 });
+}
+
+// component-url の応答を止めたまま DOMContentLoaded まで進める。
+// 印がまだ無いことを確認してから解放し、待ちの後にクリックする。
+async function checkDelayedHydration(context, base, pageErrors) {
+  const html = await (await fetch(base + '/')).text();
+  check('サーバー HTML に data-hydrated が無い', !html.includes('data-hydrated'));
+  const componentPath = html.match(/component-url="([^"]+)"/)?.[1] ?? '';
+  check('island の component-url を読める', componentPath.startsWith('/'), componentPath || '(空)');
+  if (!componentPath.startsWith('/')) return;
+
+  const slow = await context.newPage();
+  slow.on('pageerror', (err) => pageErrors.push(err.message));
+  let releaseHold = () => {};
+  const hold = new Promise((resolve) => {
+    releaseHold = resolve;
+  });
+  let released = false;
+  const releaseOnce = () => {
+    if (released) return;
+    released = true;
+    releaseHold();
+  };
+  const safety = setTimeout(releaseOnce, 20000);
+  try {
+    await slow.route(`**${componentPath}`, async (route) => {
+      await hold;
+      await route.continue();
+    });
+    const gotoPromise = slow.goto(base + '/', { waitUntil: 'domcontentloaded' });
+    const dcl = await Promise.race([
+      gotoPromise.then(() => 'ready'),
+      new Promise((resolve) => setTimeout(() => resolve('blocked'), 4000)),
+    ]);
+    if (dcl !== 'ready') {
+      releaseOnce();
+      await gotoPromise;
+      check(
+        'コンポーネント JS を止めても DOMContentLoaded が先に来る',
+        false,
+        'DOMContentLoaded が component-url の応答を待っていた',
+      );
+      return;
+    }
+    check(
+      'コンポーネント JS 到達前は data-hydrated が無い',
+      (await slow.locator(HYDRATED).count()) === 0,
+    );
+    releaseOnce();
+    await waitForIslandHydration(slow);
+    await slow.locator('nav.modes button.mode', { hasText: '短い休憩' }).click();
+    await slow.waitForFunction(
+      (t) => document.querySelector('.time-value')?.textContent === t,
+      '05:00',
+      { timeout: 5000 },
+    );
+    check(
+      'ハイドレーション待ちの後は遅延下でもモード切替できる',
+      (await slow.locator('.time-value').innerText()) === '05:00',
+      await slow.locator('.time-value').innerText(),
+    );
+  } finally {
+    clearTimeout(safety);
+    releaseOnce();
+    await slow.close();
+  }
+}
+
+async function run() {
+  if (!existsSync(path.join(root, '.cloudflare/output/v1/workers/default/assets/index.html'))) {
+    throw new Error('ビルド成果物がありません。先に npm run build を実行してください');
+  }
+  const started = await startPreview();
+  const preview = started.child;
+  const BASE = started.base;
+  const pageErrors = [];
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    console.log('--- ハイドレーション遅延下でも待ちの後に操作できる ---');
+    // 先に行う。後からだと component JS がキャッシュされ、遅延が効かないことがある。
+    await checkDelayedHydration(context, BASE, pageErrors);
+
+    console.log('--- 初期表示（ライト既定の夜明けテーマ） ---');
+    await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    // クリックより前。遅い環境では DOMContentLoaded の時点で island が未ハイドレーションのことがある。
+    await waitForIslandHydration(page);
+    check('初回表示でハイドレーション完了を待った', (await page.locator(HYDRATED).count()) === 1);
+    check('タイトル「White Loop」がある', (await page.locator('h1').innerText()).includes('White Loop'));
+    check('ライトが既定（data-theme が null か light）',
+      ['null', 'light'].includes(await page.evaluate(() => String(document.documentElement.getAttribute('data-theme')))));
+    check('ライトの本文背景が明色である', await page.evaluate(() => {
+      const c = getComputedStyle(document.body);
+      const m = c.backgroundColor.match(/rgba?\((\d+), (\d+), (\d+)/);
+      if (!m) return false;
+      const [r, g, b] = [Number(m[1]), Number(m[2]), Number(m[3])];
+      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 > 0.5;
+    }));
+    check('タイマー初期表示 25:00', (await timeText(page)) === '25:00', await timeText(page));
+    check('待機中・Round 1 / 4 がある',
+      (await statusLabel(page)) === '待機中'
+      && (await page.locator('.round').innerText()).includes('Round 1 / 4'));
+    check('モードタブ 3 つ（集中／短い休憩／長い休憩）',
+      await page.locator('nav.modes button.mode').count() === 3
+      && JSON.stringify(await page.locator('nav.modes button.mode').allInnerTexts())
+        === JSON.stringify(['集中', '短い休憩', '長い休憩']));
+    check('集中タブが初期選択（aria-pressed）',
+      await page.locator('nav.modes button.mode').first().getAttribute('aria-pressed') === 'true');
+    check('設定入力（音量 0.08 既定）がある',
+      await page.locator('#volume').inputValue() === '0.08');
+
+    console.log('--- モードタブの切り替え ---');
+    // クリック直後の読み取りは React の再描画より先になることがあるため、
+    // 期待する表示時間が現れるまで待ってから検査する。
+    const expectTime = async (expected) => {
+      await page.waitForFunction(
+        (t) => document.querySelector('.time-value')?.textContent === t,
+        expected,
+        { timeout: 5000 },
+      ).catch(() => {});
+      check(`モードタブで ${expected} に切り替わる`, (await timeText(page)) === expected, await timeText(page));
+    };
+    await page.locator('nav.modes button.mode', { hasText: '短い休憩' }).click();
+    await expectTime('05:00');
+    await page.locator('nav.modes button.mode', { hasText: '長い休憩' }).click();
+    await expectTime('15:00');
+    await page.locator('nav.modes button.mode', { hasText: '集中' }).first().click();
+    await expectTime('25:00');
+
+    console.log('--- 開始／一時停止／再開／リセット ---');
+    await page.locator('button.btn-primary').click();
+    await page.waitForFunction(
+      () => document.querySelector('.timer-label b')?.textContent === '集中中',
+      undefined,
+      { timeout: 5000 },
+    );
+    check('開始すると「集中中」になる', (await statusLabel(page)) === '集中中');
+    check('開始ボタンが「一時停止」に変わる',
+      (await page.locator('button.btn-primary').innerText()) === '一時停止');
+    check('実行中はモードタブが操作不可（3 個あり全部 disabled）',
+      await page.locator('nav.modes button.mode').count() === 3
+      && await page.locator('nav.modes button.mode:enabled').count() === 0);
+    await page.waitForFunction(
+      (initial) => {
+        const t = document.querySelector('.time-value')?.textContent ?? '';
+        return /^\d{2}:\d{2}$/.test(t) && t !== initial;
+      },
+      '25:00',
+      { timeout: 5000 },
+    );
+    check('タイマーが進む（25:00 から mm:ss で変化します）', true);
+    await page.locator('button.btn-primary').click();
+    check('一時停止すると「一時停止中」になる', (await statusLabel(page)) === '一時停止中');
+    await page.locator('button.btn-primary').click();
+    await page.waitForFunction(
+      () => document.querySelector('.timer-label b')?.textContent === '集中中',
+      undefined,
+      { timeout: 5000 },
+    );
+    check('再開すると「集中中」に戻る', true);
+    await page.locator('button.btn-secondary').click();
+    check('リセットで待機中・25:00 に戻る',
+      (await statusLabel(page)) === '待機中' && (await timeText(page)) === '25:00');
+    check('リセット（待機状態）でモードタブが再び操作可能',
+      await page.locator('nav.modes button.mode:enabled').count() === 3);
+
+    console.log('--- スペースキーでの開始／一時停止 ---');
+    await page.locator('h1').click(); // フォカスを非相互作用要素に（本体に）移す
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      () => document.querySelector('.timer-label b')?.textContent === '集中中',
+      undefined,
+      { timeout: 5000 },
+    );
+    check('スペースキーで開始できる', true);
+    await page.keyboard.press('Space');
+    await page.waitForFunction(
+      () => document.querySelector('.timer-label b')?.textContent === '一時停止中',
+      undefined,
+      { timeout: 5000 },
+    );
+    check('スペースキーで一時停止できる', true);
+    await page.locator('button.btn-secondary').click();
+
+    console.log('--- 待機中の設定変更が表示に追従する ---');
+    await page.locator('#noise-minutes').fill('30');
+    await page.locator('#noise-minutes').blur();
+    check('ホワイトノイズ時間を 30 にすると集中の表示が 30:00 になる',
+      (await timeText(page)) === '30:00', await timeText(page));
+    await page.locator('#noise-minutes').fill('25');
+    await page.locator('#noise-minutes').blur();
+    check('25 に戻すと 25:00 になる', (await timeText(page)) === '25:00', await timeText(page));
+
+    console.log('--- テーマ切替と永続化 ---');
+    // ハイドレーション完了前のクリックは無視され得るため、期待値の到達を待ってから検査する。
+    const waitForTheme = (dark) => page.waitForFunction(
+      (d) => {
+        const t = document.documentElement.getAttribute('data-theme');
+        return d ? t === 'dark' : t !== 'dark';
+      },
+      dark,
+      { timeout: 5000 },
+    ).catch(() => {});
+    await page.locator('button.theme-toggle').click();
+    await waitForTheme(true);
+    check('トグルでダークになる',
+      (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark');
+    check('localStorage にテーマが保存される',
+      (await page.evaluate(() => localStorage.getItem('white-loop-theme'))) === 'dark');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForIslandHydration(page);
+    check('リロード後にハイドレーション完了を待った', (await page.locator(HYDRATED).count()) === 1);
+    check('リロード後もダークが復元される',
+      (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'dark');
+    await page.locator('button.theme-toggle').click();
+    await waitForTheme(false);
+    check('再度トグルでライトに戻る',
+      (await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) !== 'dark');
+
+    check('ページエラーがない', pageErrors.length === 0, pageErrors.join(' | '));
+
+    await context.close();
+  } finally {
+    if (browser) await browser.close();
+    preview.kill('SIGTERM');
+    stopPreview();
+  }
+}
+
+try {
+  await run();
+} catch (err) {
+  failed += 1;
+  console.log(`FAIL ブラウザテストの実行: ${err && err.stack ? err.stack : err}`);
+}
+console.log('');
+console.log(`ブラウザテスト: ${passed} 件成功、${failed} 件失敗`);
+process.exit(failed > 0 ? 1 : 0);
