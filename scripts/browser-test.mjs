@@ -17,9 +17,9 @@
  *   - フッターは説明 1 行のみ。時刻は tabular-nums で、フェードアニメーションが無い
  *   - ヘッダーに「Dawn — 夜明け」の表示が無い。ヘッダーが詰まっている
  *     （デスクトップ 1280px とモバイル 390px でモードタブの上端を測る）
- *   - 1920×1080 と 1366×768 ではページ全体がスクロールなしで収まる
- *     （scrollHeight <= innerHeight）。両ビューポートとモバイル 390×844 では
- *     操作ボタンの下端がビューポート内にある
+ *   - 1920×1080 と 1440×900 と 1366×768 ではページ全体がスクロールなしで収まる
+ *     （scrollHeight <= innerHeight）。3 ビューポートとモバイル 390×844 では
+ *     操作ボタンの下端がビューポート内にある。設定グリッドの列数も各ビューポートで検査する
  *   - 時刻は 64px 未満にしない。1920×1080 では 120px のまま
  *   - 1366×768 では「長い休憩の間隔（ラウンド）」が 1 行のまま
  *   - モバイル 390px では設定グリッドが 1 列のまま
@@ -510,9 +510,10 @@ async function run() {
     // 中身がビューポートより短いとき scrollHeight は body の min-height: 100vh で
     // innerHeight と一致する。はみ出すと scrollHeight の方が大きくなる。
     const fitViewports = [
-      { width: 1920, height: 1080, wholePage: true, minTime: 120 },
-      { width: 1366, height: 768, wholePage: true, minTime: 64, labelOneLine: true },
-      { width: 390, height: 844, wholePage: false, minTime: 64, singleColumn: true },
+      { width: 1920, height: 1080, wholePage: true, minTime: 120, expectedColumns: 2 },
+      { width: 1440, height: 900, wholePage: true, minTime: 64, expectedColumns: 3 },
+      { width: 1366, height: 768, wholePage: true, minTime: 64, expectedColumns: 3, labelOneLine: true },
+      { width: 390, height: 844, wholePage: false, minTime: 64, expectedColumns: 1 },
     ];
     const fitContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const fitPage = await fitContext.newPage();
@@ -538,11 +539,13 @@ async function run() {
         const actions = document.querySelector('.actions')?.getBoundingClientRect();
         const time = document.querySelector('.time');
         const label = document.querySelector('label[for="long-break-interval"]');
+        // 折り返しの有無は、ラベルの高さを 1 行の高さで割って数える。
+        // getClientRects() は描画フラグメントを数えるため、1 行でも
+        // フォント次第で複数になることがある。
         let labelLines = 0;
         if (label) {
-          const range = document.createRange();
-          range.selectNodeContents(label);
-          labelLines = range.getClientRects().length;
+          const lineHeight = parseFloat(getComputedStyle(label).lineHeight);
+          labelLines = Math.round(label.getBoundingClientRect().height / lineHeight);
         }
         const columns = getComputedStyle(document.querySelector('.grid'))
           .gridTemplateColumns.split(' ')
@@ -582,13 +585,11 @@ async function run() {
             `lines=${fit.labelLines}`,
           );
         }
-        if (vp.singleColumn) {
-          check(
-            `${name} では設定グリッドが 1 列`,
-            fit.columns === 1,
-            `columns=${fit.columns}`,
-          );
-        }
+        check(
+          `${name} では設定グリッドが ${vp.expectedColumns} 列`,
+          fit.columns === vp.expectedColumns,
+          `columns=${fit.columns}`,
+        );
       }
     } finally {
       await fitContext.close();
