@@ -102,7 +102,7 @@ body {
 .wrap {
   max-width: 680px;
   margin: 0 auto;
-  padding: 64px 24px 96px;
+  padding: 32px 24px 96px;
 }
 
 /* ヘッダー: ロゴとテーマ切替のみ。 */
@@ -111,7 +111,7 @@ body {
   justify-content: space-between;
   align-items: baseline;
   gap: 16px;
-  margin-bottom: 64px;
+  margin-bottom: 32px;
 }
 
 .site-header h1 {
@@ -129,15 +129,6 @@ body {
   display: flex;
   align-items: baseline;
   gap: 16px;
-}
-
-.tag {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  color: var(--color-signal);
-  text-transform: uppercase;
-  white-space: nowrap;
 }
 
 .theme-toggle {
@@ -383,10 +374,10 @@ body {
   }
 
   .wrap {
-    padding: 48px 20px 64px;
+    padding: 24px 20px 64px;
   }
 
   .site-header {
-    margin-bottom: 48px;
+    margin-bottom: 24px;
   }
 }

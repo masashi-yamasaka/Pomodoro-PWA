@@ -158,6 +158,11 @@ check('フッターは説明 1 行のみ（夜明けの説明行は無い）', (
     throw new Error('削除したフッター文言が index.html に残っている');
   }
 });
+check('「Dawn — 夜明け」の表示がない', () => {
+  if (indexHtml.includes('Dawn — 夜明け')) {
+    throw new Error('削除した Dawn タグが index.html に残っている');
+  }
+});
 }
 
 // 3. 純粋ロジックのテスト（Node の type stripping で .ts を直接読み込む）
