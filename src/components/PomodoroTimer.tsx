@@ -59,7 +59,8 @@ function normalizeSettings(settings: Partial<Settings>): Settings {
     totalRounds: clamp(settings.totalRounds, 1, 99, defaultSettings.totalRounds),
     volume: clamp(settings.volume, 0, MAX_VOLUME, defaultSettings.volume),
     longBreakMinutes: clamp(settings.longBreakMinutes, MIN_MINUTES, MAX_MINUTES, defaultSettings.longBreakMinutes),
-    longBreakInterval: clamp(settings.longBreakInterval, 1, 99, defaultSettings.longBreakInterval),
+    // 間隔は整数でなければ剰余の意味が変わるため、丸めてから保持する。
+    longBreakInterval: Math.round(clamp(settings.longBreakInterval, 1, 99, defaultSettings.longBreakInterval)),
   };
 }
 

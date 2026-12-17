@@ -41,12 +41,17 @@ export function modeDurationSeconds(mode: TimerMode, settings: ModeSettings): nu
  * 集中ラウンド完了後の遷移を決める。完了ラウンド数が間隔の倍数なら長い休憩、
  * 最終ラウンドなら終了、それ以外は短い休憩。最終ラウンドが間隔の倍数のときは
  * 長い休憩を取ってから終了する（Issue #11 の仕様例に合わせる）。
+ * 完了ラウンド数が総ラウンド数を上回っている場合（一時停止中に繰り返し回数を
+ * 減らした場合）は、倍数判定より先に終了を返す。
  */
 export function breakAfterFocus(
   completedRound: number,
   totalRounds: number,
   longBreakInterval: number,
 ): 'short' | 'long' | 'complete' {
+  if (completedRound > totalRounds) {
+    return 'complete';
+  }
   if (completedRound % Math.max(1, longBreakInterval) === 0) {
     return 'long';
   }

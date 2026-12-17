@@ -255,6 +255,9 @@ check('breakAfterFocus: 間隔の倍数で長い休憩、最終ラウンドで�
     [2, 4, 2, 'long'],
     [1, 4, 1, 'long'],
     [1, 1, 4, 'complete'],
+    // 一時停止中に総ラウンド数を減らした場合: 倍数でも終了を優先する
+    [4, 3, 4, 'complete'],
+    [5, 3, 4, 'complete'],
   ];
   for (const [round, total, interval, expected] of cases) {
     const actual = pomodoro.breakAfterFocus(round, total, interval);
