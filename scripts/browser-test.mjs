@@ -17,6 +17,12 @@
  *   - フッターは説明 1 行のみ。時刻は tabular-nums で、フェードアニメーションが無い
  *   - ヘッダーに「Dawn — 夜明け」の表示が無い。ヘッダーが詰まっている
  *     （デスクトップ 1280px とモバイル 390px でモードタブの上端を測る）
+ *   - 1920×1080 と 1440×900 と 1366×768 ではページ全体がスクロールなしで収まる
+ *     （scrollHeight <= innerHeight）。3 ビューポートとモバイル 390×844 では
+ *     操作ボタンの下端がビューポート内にある。設定グリッドの列数も各ビューポートで検査する
+ *   - 時刻は 64px 未満にしない。1920×1080 では 120px のまま
+ *   - 1366×768 では「長い休憩の間隔（ラウンド）」が 1 行のまま
+ *   - モバイル 390px では設定グリッドが 1 列のまま
  *   - 秒の変わり目で .time-value が再マウントされない
  *   - 表示秒・プログレス幅・夜明けの不透明度が同じ整数秒の進行率である
  *   - プログレスバーは width 1s linear。実行中は 1 秒以内に幅が複数回変化する
@@ -499,6 +505,113 @@ async function run() {
       return modes.getBoundingClientRect().top < 115;
     }));
     await mobileContext.close();
+
+    console.log('--- 1 画面への収まり ---');
+    // 中身がビューポートより短いとき scrollHeight は body の min-height: 100vh で
+    // innerHeight と一致する。はみ出すと scrollHeight の方が大きくなる。
+    const fitViewports = [
+      { width: 1920, height: 1080, wholePage: true, minTime: 120, expectedColumns: 2 },
+      { width: 1440, height: 900, wholePage: true, minTime: 64, expectedColumns: 3 },
+      { width: 1366, height: 768, wholePage: true, minTime: 64, expectedColumns: 3, labelOneLine: true },
+      { width: 390, height: 844, wholePage: false, minTime: 64, expectedColumns: 1 },
+    ];
+    const fitContext = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const fitPage = await fitContext.newPage();
+    fitPage.on('pageerror', (err) => pageErrors.push(err.message));
+    try {
+      for (const vp of fitViewports) {
+        await fitPage.setViewportSize({ width: vp.width, height: vp.height });
+        // 連続して開くと component JS の応答が一度遅れることがある。1 回だけ読み直す。
+        let hydrated = false;
+        let hydrationError;
+        for (let attempt = 0; attempt < 2 && !hydrated; attempt += 1) {
+          try {
+            await fitPage.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+            await waitForIslandHydration(fitPage);
+            hydrated = true;
+          } catch (err) {
+            hydrationError = err;
+          }
+        }
+        if (!hydrated) throw hydrationError;
+        await fitPage.evaluate(() => document.fonts.ready);
+        const fit = await fitPage.evaluate(() => {
+        const actions = document.querySelector('.actions')?.getBoundingClientRect();
+        // 操作ボタン 2 個がそれぞれ表示され、ビューポート内に収まっていること。
+        // 容器の矩形だけでは、display: none の容器が top=0・bottom=0 の
+        // 0 サイズ矩形を返して素通りしてしまうため、ボタン単位で判定する。
+        const buttons = [...document.querySelectorAll('.actions button')];
+        const actionsVisible = buttons.length === 2 && buttons.every((button) => {
+          const rect = button.getBoundingClientRect();
+          const style = getComputedStyle(button);
+          return (
+            style.visibility === 'visible'
+            && rect.width > 0
+            && rect.height > 0
+            && rect.top >= 0
+            && rect.bottom <= window.innerHeight
+            && rect.left >= 0
+            && rect.right <= window.innerWidth
+          );
+        });
+        const time = document.querySelector('.time');
+        const label = document.querySelector('label[for="long-break-interval"]');
+        // 折り返しの有無は、ラベルの高さを 1 行の高さで割って数える。
+        // getClientRects() は描画フラグメントを数えるため、1 行でも
+        // フォント次第で複数になることがある。
+        let labelLines = 0;
+        if (label) {
+          const lineHeight = parseFloat(getComputedStyle(label).lineHeight);
+          labelLines = Math.round(label.getBoundingClientRect().height / lineHeight);
+        }
+        const columns = getComputedStyle(document.querySelector('.grid'))
+          .gridTemplateColumns.split(' ')
+          .filter(Boolean).length;
+          return {
+            scrollHeight: document.documentElement.scrollHeight,
+            innerHeight: window.innerHeight,
+            actionsTop: actions ? actions.top : null,
+            actionsBottom: actions ? actions.bottom : null,
+            actionsVisible,
+            timeFont: time ? parseFloat(getComputedStyle(time).fontSize) : 0,
+            labelLines,
+            columns,
+          };
+        });
+        const name = `${vp.width}×${vp.height}`;
+        if (vp.wholePage) {
+          check(
+            `${name} でページ全体がスクロールなしに収まる`,
+            fit.scrollHeight <= fit.innerHeight,
+            `scrollHeight=${fit.scrollHeight} innerHeight=${fit.innerHeight}`,
+          );
+        }
+        check(
+          `${name} で操作ボタンがスクロールなしで見える`,
+          fit.actionsVisible === true,
+          `actions ${fit.actionsTop}–${fit.actionsBottom} viewport ${fit.innerHeight} buttonsVisible=${fit.actionsVisible}`,
+        );
+        check(
+          `${name} の時刻は ${vp.minTime}px 以上`,
+          fit.timeFont >= vp.minTime,
+          `${fit.timeFont}px`,
+        );
+        if (vp.labelOneLine) {
+          check(
+            `${name} で「長い休憩の間隔（ラウンド）」が折り返さない`,
+            fit.labelLines === 1,
+            `lines=${fit.labelLines}`,
+          );
+        }
+        check(
+          `${name} では設定グリッドが ${vp.expectedColumns} 列`,
+          fit.columns === vp.expectedColumns,
+          `columns=${fit.columns}`,
+        );
+      }
+    } finally {
+      await fitContext.close();
+    }
 
     check('ページエラーがない', pageErrors.length === 0, pageErrors.join(' | '));
 
