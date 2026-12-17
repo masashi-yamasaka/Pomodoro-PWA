@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pushDataLayerEvent } from '../lib/gtm';
 import { setWhiteNoiseVolume, startWhiteNoise, stopWhiteNoise } from '../lib/whiteNoise';
 import {
+  breakAfterFocus,
   formatTime,
   modeDurationSeconds,
   progressRatio,
@@ -24,6 +25,7 @@ type Settings = {
   totalRounds: number;
   volume: number;
   longBreakMinutes: number;
+  longBreakInterval: number;
 };
 
 const SETTINGS_KEY = 'white-loop-settings-v1';
@@ -38,6 +40,7 @@ const defaultSettings: Settings = {
   totalRounds: 4,
   volume: DEFAULT_VOLUME,
   longBreakMinutes: LONG_BREAK_MINUTES,
+  longBreakInterval: 4,
 };
 
 function clamp(value: unknown, min: number, max: number, fallback: number): number {
@@ -56,6 +59,8 @@ function normalizeSettings(settings: Partial<Settings>): Settings {
     totalRounds: clamp(settings.totalRounds, 1, 99, defaultSettings.totalRounds),
     volume: clamp(settings.volume, 0, MAX_VOLUME, defaultSettings.volume),
     longBreakMinutes: clamp(settings.longBreakMinutes, MIN_MINUTES, MAX_MINUTES, defaultSettings.longBreakMinutes),
+    // 間隔は整数でなければ剰余の意味が変わるため、丸めてから保持する。
+    longBreakInterval: Math.round(clamp(settings.longBreakInterval, 1, 99, defaultSettings.longBreakInterval)),
   };
 }
 
@@ -86,18 +91,19 @@ function saveSettings(settings: Settings): void {
   window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 }
 
-function getStatusLabel(state: TimerState): string {
+function getStatusLabel(state: TimerState, activeMode: TimerMode): string {
   switch (state.status) {
     case 'idle':
       return '待機中';
     case 'paused':
       return '一時停止中';
     case 'running':
-      return state.phase === 'noise' ? '集中中' : '休憩中';
+      if (state.phase === 'noise') return '集中中';
+      return activeMode === 'long' ? '長い休憩中' : '短い休憩中';
   }
 }
 
-function getHint(state: TimerState): string {
+function getHint(state: TimerState, activeMode: TimerMode): string {
   switch (state.status) {
     case 'idle':
       return '作業セッションを開始できます。';
@@ -106,9 +112,8 @@ function getHint(state: TimerState): string {
         ? '作業セッションを一時停止しています。'
         : '休憩セッションを一時停止しています。';
     case 'running':
-      return state.phase === 'noise'
-        ? '集中しています。'
-        : '休憩セッション中です。';
+      if (state.phase === 'noise') return '集中しています。';
+      return activeMode === 'long' ? '長い休憩セッション中です。' : '短い休憩セッション中です。';
   }
 }
 
@@ -139,8 +144,8 @@ export default function PomodoroTimer() {
   // タブの現在地。待機中は選択モード、実行中は実際のモードに追従する。
   const activeMode: TimerMode = isIdle ? idleMode : activeTimerMode;
 
-  const statusLabel = getStatusLabel(timerState);
-  const hint = getHint(timerState);
+  const statusLabel = getStatusLabel(timerState, activeMode);
+  const hint = getHint(timerState, activeMode);
 
   const timeText = useMemo(() => formatTime(remainingSeconds), [remainingSeconds]);
 
@@ -182,6 +187,23 @@ export default function PomodoroTimer() {
     setActiveTimerMode('short');
     setRemainingSeconds(settings.silentMinutes * 60);
     phaseEndAtRef.current = Date.now() + settings.silentMinutes * 60 * 1000;
+  }
+
+  function switchToLongBreakPhase() {
+    pushDataLayerEvent('pomodoro_break_start', {
+      round: currentRound,
+      phase: 'long',
+      totalRounds: settings.totalRounds,
+      noiseMinutes: settings.noiseMinutes,
+      longBreakMinutes: settings.longBreakMinutes,
+    });
+    setTimerState({
+      phase: 'silent',
+      status: 'running',
+    });
+    setActiveTimerMode('long');
+    setRemainingSeconds(settings.longBreakMinutes * 60);
+    phaseEndAtRef.current = Date.now() + settings.longBreakMinutes * 60 * 1000;
   }
 
   function switchToNoisePhase(nextRound: number) {
@@ -275,8 +297,15 @@ export default function PomodoroTimer() {
 
       if (timerState.phase === 'noise') {
         stopWhiteNoise();
-        // 最終ラウンドは休憩をスキップして終了
-        if (currentRound >= settings.totalRounds) {
+        // 完了ラウンド数が間隔の倍数なら長い休憩へ、最終ラウンドなら終了、
+        // それ以外は短い休憩へ。最終ラウンドが間隔の倍数のときは長い休憩を
+        // 取ってから終了する（休憩終了時の完了判定は silent 側で行う）。
+        const next = breakAfterFocus(currentRound, settings.totalRounds, settings.longBreakInterval);
+        if (next === 'long') {
+          switchToLongBreakPhase();
+          return;
+        }
+        if (next === 'complete') {
           completeTimer();
           return;
         }
@@ -588,6 +617,21 @@ export default function PomodoroTimer() {
             </div>
 
             <div className="field">
+              <label htmlFor="long-break-minutes">長い休憩時間（分）</label>
+              <input
+                id="long-break-minutes"
+                type="number"
+                min={1}
+                max={180}
+                value={settings.longBreakMinutes}
+                disabled={isRunning}
+                onChange={(event) =>
+                  updateSettings({ longBreakMinutes: Number(event.target.value) })
+                }
+              />
+            </div>
+
+            <div className="field">
               <label htmlFor="total-rounds">繰り返し回数</label>
               <input
                 id="total-rounds"
@@ -598,6 +642,21 @@ export default function PomodoroTimer() {
                 disabled={isRunning}
                 onChange={(event) =>
                   updateSettings({ totalRounds: Number(event.target.value) })
+                }
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="long-break-interval">長い休憩の間隔（ラウンド）</label>
+              <input
+                id="long-break-interval"
+                type="number"
+                min={1}
+                max={99}
+                value={settings.longBreakInterval}
+                disabled={isRunning}
+                onChange={(event) =>
+                  updateSettings({ longBreakInterval: Number(event.target.value) })
                 }
               />
             </div>

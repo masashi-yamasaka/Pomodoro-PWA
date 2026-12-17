@@ -8,6 +8,7 @@
  * - 開始 → ラウンド進行（集中 → 休憩 → 次ラウンド）→ 最終ラウンドで完了
  * - 一時停止／再開／リセット
  * - 手動休憩（長い休憩）はホワイトノイズを流さず、ラウンドを進めずに待機へ戻る
+ * - 長い休憩時間・間隔の入力と、自動進行での長い休憩への遷移（短い休憩との区別を含む）
  * - 設定の localStorage 保存（デバウンス後）
  * - スペースキーでの開始／一時停止
  * - data-hydrated はサーバー描画に無く、マウント後に付く
@@ -235,6 +236,148 @@ describe('手動の休憩モード', () => {
     expect(getRoundText()).toContain('Round 1 / 4');
     expect(document.body.textContent).toContain('待機中');
     expect(whiteNoise.startWhiteNoise).not.toHaveBeenCalled();
+  });
+});
+
+describe('長い休憩の設定と自動遷移', () => {
+  it('長い休憩時間の入力を変えると、長い休憩タブの表示が追従する', () => {
+    render(<PomodoroTimer />);
+    const input = screen.getByLabelText('長い休憩時間（分）') as HTMLInputElement;
+    expect(input.value).toBe('15');
+
+    fireEvent.change(input, { target: { value: '20' } });
+    clickMode('長い休憩');
+    expect(getTimeText()).toBe('20:00');
+
+    fireEvent.change(input, { target: { value: '15' } });
+    expect(getTimeText()).toBe('15:00');
+  });
+
+  it('間隔 1・2 ラウンドでは集中のたびに長い休憩に入り、最終ラウンドの長い休憩後に完了する', () => {
+    // 短い休憩 1 分・長い休憩 2 分と長さを変え、長い休憩の秒数が設定どおりか検証する。
+    window.localStorage.setItem(
+      'white-loop-settings-v1',
+      JSON.stringify({ noiseMinutes: 1, silentMinutes: 1, totalRounds: 2, volume: 0.08, longBreakMinutes: 2, longBreakInterval: 1 }),
+    );
+    render(<PomodoroTimer />);
+    fireEvent.click(screen.getByRole('button', { name: '開始' }));
+
+    // ラウンド 1 の集中が終了 → 長い休憩（1 % 1 === 0）、2 分から始まる
+    advance(60);
+    expect(getRoundText()).toContain('Round 1 / 2');
+    expect(document.body.textContent).toContain('長い休憩中');
+    expect(getTimeText()).toBe('02:00');
+
+    // 60 秒経ってもまだ長い休憩中（短い休憩の 1 分では終わらない）
+    advance(60);
+    expect(document.body.textContent).toContain('長い休憩中');
+    expect(getTimeText()).toBe('01:00');
+
+    // 長い休憩が終了 → ラウンド 2 の集中に進む
+    advance(60);
+    expect(getRoundText()).toContain('Round 2 / 2');
+    expect(document.body.textContent).toContain('集中中');
+    expect(whiteNoise.startWhiteNoise).toHaveBeenCalledTimes(2);
+
+    // ラウンド 2 の集中が終了 → 長い休憩（最終ラウンド）→ 終了
+    advance(60);
+    expect(document.body.textContent).toContain('長い休憩中');
+    expect(getTimeText()).toBe('02:00');
+    advance(120);
+    expect(getRoundText()).toContain('Round 1 / 2');
+    expect(document.body.textContent).toContain('待機中');
+  });
+
+  it('間隔 2・3 ラウンドでは短い休憩と長い休憩が区別され、最終ラウンドは休憩なしで完了する', () => {
+    // 短い休憩 1 分・長い休憩 2 分と長さを変え、長い休憩の秒数が設定どおりか検証する。
+    window.localStorage.setItem(
+      'white-loop-settings-v1',
+      JSON.stringify({ noiseMinutes: 1, silentMinutes: 1, totalRounds: 3, volume: 0.08, longBreakMinutes: 2, longBreakInterval: 2 }),
+    );
+    render(<PomodoroTimer />);
+    fireEvent.click(screen.getByRole('button', { name: '開始' }));
+
+    // ラウンド 1 の集中が終了 → 短い休憩（1 % 2 !== 0）、1 分
+    advance(60);
+    expect(document.body.textContent).toContain('短い休憩中');
+    expect(document.body.textContent).not.toContain('長い休憩中');
+    expect(getTimeText()).toBe('01:00');
+
+    // 短い休憩が終了 → ラウンド 2 の集中
+    advance(60);
+    expect(getRoundText()).toContain('Round 2 / 3');
+    expect(document.body.textContent).toContain('集中中');
+
+    // ラウンド 2 の集中が終了 → 長い休憩（2 % 2 === 0）、2 分から始まる
+    advance(60);
+    expect(document.body.textContent).toContain('長い休憩中');
+    expect(getTimeText()).toBe('02:00');
+
+    // 60 秒経ってもまだ長い休憩中
+    advance(60);
+    expect(document.body.textContent).toContain('長い休憩中');
+    expect(getTimeText()).toBe('01:00');
+
+    // 長い休憩が終了 → ラウンド 3 の集中
+    advance(60);
+    expect(getRoundText()).toContain('Round 3 / 3');
+
+    // ラウンド 3 の集中が終了 → 休憩なしで完了（3 % 2 !== 0 かつ最終ラウンド）
+    advance(60);
+    expect(getRoundText()).toContain('Round 1 / 3');
+    expect(document.body.textContent).toContain('待機中');
+  });
+
+  it('長い休憩時間と間隔の変更は localStorage へ保存される', () => {
+    render(<PomodoroTimer />);
+    const minutesInput = screen.getByLabelText('長い休憩時間（分）') as HTMLInputElement;
+    const intervalInput = screen.getByLabelText('長い休憩の間隔（ラウンド）') as HTMLInputElement;
+    expect(minutesInput.value).toBe('15');
+    expect(intervalInput.value).toBe('4');
+
+    fireEvent.change(minutesInput, { target: { value: '20' } });
+    fireEvent.change(intervalInput, { target: { value: '2' } });
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    const saved = JSON.parse(window.localStorage.getItem('white-loop-settings-v1') ?? '{}');
+    expect(saved.longBreakMinutes).toBe(20);
+    expect(saved.longBreakInterval).toBe(2);
+  });
+
+  it('間隔の小数値は整数に丸めて表示する', () => {
+    window.localStorage.setItem(
+      'white-loop-settings-v1',
+      JSON.stringify({ noiseMinutes: 25, silentMinutes: 5, totalRounds: 4, volume: 0.08, longBreakMinutes: 15, longBreakInterval: 2.5 }),
+    );
+    render(<PomodoroTimer />);
+    expect((screen.getByLabelText('長い休憩の間隔（ラウンド）') as HTMLInputElement).value).toBe('3');
+  });
+
+  it('間隔の欠落・範囲外は既定値・下限に正規化される', () => {
+    window.localStorage.setItem(
+      'white-loop-settings-v1',
+      JSON.stringify({ noiseMinutes: 25, silentMinutes: 5, totalRounds: 4, volume: 0.08, longBreakMinutes: 15 }),
+    );
+    render(<PomodoroTimer />);
+    expect((screen.getByLabelText('長い休憩の間隔（ラウンド）') as HTMLInputElement).value).toBe('4');
+    cleanup();
+
+    window.localStorage.setItem(
+      'white-loop-settings-v1',
+      JSON.stringify({ noiseMinutes: 25, silentMinutes: 5, totalRounds: 4, volume: 0.08, longBreakMinutes: 15, longBreakInterval: 0 }),
+    );
+    render(<PomodoroTimer />);
+    expect((screen.getByLabelText('長い休憩の間隔（ラウンド）') as HTMLInputElement).value).toBe('1');
+  });
+
+  it('実行中は長い休憩の入力が操作できない', () => {
+    render(<PomodoroTimer />);
+    fireEvent.click(screen.getByRole('button', { name: '開始' }));
+
+    expect((screen.getByLabelText('長い休憩時間（分）') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('長い休憩の間隔（ラウンド）') as HTMLInputElement).disabled).toBe(true);
   });
 });
 
