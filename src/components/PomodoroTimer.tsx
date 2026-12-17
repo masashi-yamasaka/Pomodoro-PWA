@@ -530,9 +530,7 @@ export default function PomodoroTimer() {
             Current session — <b>{statusLabel}</b>
           </p>
           <p className="time">
-            <span key={timeText} className="time-value">
-              {timeText}
-            </span>
+            <span className="time-value">{timeText}</span>
           </p>
           <p className="round">
             {`Round ${Math.min(currentRound, settings.totalRounds)} / ${settings.totalRounds}`}
@@ -626,7 +624,6 @@ export default function PomodoroTimer() {
 
         <footer className="site-footer">
           <p>ホワイトノイズを用いたポモドーロタイマーです。</p>
-          <p>タイマーが進むほど、画面は夜から夜明けへ少しずつ明るくなります。</p>
         </footer>
       </div>
     </>

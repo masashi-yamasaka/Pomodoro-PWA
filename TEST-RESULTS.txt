@@ -133,3 +133,50 @@ ok   vitest の振る舞いテストがすべて成功する (Tests  9 passed (9
   恒常対応は README「テスト」節の apt コマンド参照
 - npm audit: moderate 5 件（css-what ← svgo ← astro の推移依存。上流の既知問題。
   `npm audit fix --force` は astro 5 への降级を提案するため不採用）
+================================================================================
+# タイマーのちらつき・フッター文言・プログレスバー（2026-12-17）
+
+- ブランチ: fix/timer-flicker-copy-progress
+- 実施者: Grok（T3 Code 経由）
+- 実行環境: home-server（Linux、Node v24.24.0）
+- コマンド: `npm test`（= node scripts/test.mjs && node scripts/browser-test.mjs）
+- Node の PATH: `/srv/muse/tools/node24/bin` を先頭に置いた
+
+## 修正の要点
+
+1. 時刻 span の `key={timeText}` を削除し、`.time-value` の `time-fade`（140ms）と
+   `prefers-reduced-motion` 内の `.time-value { animation: none }` を削除した。
+   `font-variant-numeric: tabular-nums` は `.time` に残している。
+2. フッター 2 行目「タイマーが進むほど、画面は夜から夜明けへ少しずつ明るくなります。」を削除した。
+   1 行目は残した。2 行目専用だった `.site-footer p + p` も削除した。
+3. プログレスバーは案 A。`transition: width 0.6s ease` を `width 1s linear` に変更した。
+   幅の目標値は従来どおり整数の `remainingSeconds` から計算する。
+   夜明けグラデーション（`.dawn-sky` の `opacity 1s linear`）と同じ進行率・同じ補間時間である。
+   `prefers-reduced-motion` の `.progress i { transition: none }` は維持した。
+
+## テスト結果（修正後）
+
+- 単体（scripts/test.mjs）: 19/19 成功、0 件失敗
+  （変更前のベースラインは 18/18。フッター文言の HTML 検査を 1 件追加）
+  - ビルド成功。成果物は `.cloudflare/output/v1/workers/default/assets`
+  - vitest の振る舞いテストは 13 件成功（フッター 1 行、時刻要素の非再マウント、
+    進行率と夜明け不透明度が整数秒に同期することを追加）
+- ブラウザ（scripts/browser-test.mjs、Playwright + Chromium）: 42/42 成功、0 件失敗
+  （変更前のベースラインは 34/34。8 件追加）
+  - フッター 1 行、tabular-nums、フェードアニメーション無し
+  - 秒の変わり目で `.time-value` が再マウントされない
+  - 表示秒・インラインの幅・夜明けの opacity が同じ整数秒の進行率
+  - `transition` が width / 1s / linear
+  - 実行中、1 秒以内に `.progress i` の描画幅が複数回増える
+  - `prefers-reduced-motion: reduce` ではプログレスの transition-duration が 0s
+- `npm run build` は `npm test` の単体検査の先頭で成功（exit 0）
+
+## テストの正当性確認（意図的な破壊のあと復元）
+
+| 破壊内容 | 結果 |
+|---|---|
+| 時刻 span に `key={timeText}` を戻す | vitest「秒の変わり目でも時刻の要素を再マウントしない」が FAIL（12/13） |
+| フッター 2 行目を戻す | vitest「フッターは説明を 1 行だけ出す」が FAIL。上記と同時で 11/13 |
+| `.progress i` の transition を `none` にする | ブラウザ「width 1s linear」が FAIL（computed は property none / duration 0s）。「幅が 1 秒以内に複数回変化する」も FAIL（サンプルが 10.53125px のまま 4 回）。この実行では設定保存前のリロードで React の hydration mismatch（#418）も出たため、復元後の検査は localStorage に 25 分が保存されるまで待つようにした |
+| `prefers-reduced-motion` から `.progress i` を外す | ブラウザ「transition を無効にする」が FAIL（duration が 1s のまま）。他は 41/42 成功。ページエラーは 0 |
+| すべて元に戻して `npm test` | 単体 19/19、ブラウザ 42/42 |
