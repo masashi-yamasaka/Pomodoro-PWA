@@ -130,6 +130,23 @@ check('ホワイトノイズ時間・無音時間・繰り返し回数・音量�
     assertContains(indexHtml, `id="${id}"`, 'index.html');
   }
 });
+check('長い休憩時間・間隔の入力がある（既定 15 分・4 ラウンド）', () => {
+  assertContains(indexHtml, '長い休憩時間（分）', 'index.html');
+  assertContains(indexHtml, '長い休憩の間隔（ラウンド）', 'index.html');
+  for (const id of ['long-break-minutes', 'long-break-interval']) {
+    assertContains(indexHtml, `id="${id}"`, 'index.html');
+  }
+  for (const [id, expected] of [['long-break-minutes', '15'], ['long-break-interval', '4']]) {
+    const match = indexHtml.match(new RegExp(`id="${id}"[^>]*value="([\\d.]+)"`))
+      || indexHtml.match(new RegExp(`value="([\\d.]+)"[^>]*id="${id}"`));
+    if (!match) {
+      throw new Error(`${id} の value が見つからない`);
+    }
+    if (match[1] !== expected) {
+      throw new Error(`${id} の既定値が ${expected} でない: ${match[1]}`);
+    }
+  }
+});
 check('音量スライダーの既定値が 0.08 である', () => {
   const match = indexHtml.match(/id="volume"[^>]*value="([\d.]+)"/) || indexHtml.match(/value="([\d.]+)"[^>]*id="volume"/);
   if (!match) {
@@ -193,6 +210,7 @@ check('modeDurationSeconds: 既定設定で集中 1500 秒・短い休憩 300 �
     totalRounds: 4,
     volume: 0.08,
     longBreakMinutes: pomodoro.LONG_BREAK_MINUTES,
+    longBreakInterval: 4,
   };
   const cases = [
     ['focus', 25 * 60],
@@ -203,6 +221,45 @@ check('modeDurationSeconds: 既定設定で集中 1500 秒・短い休憩 300 �
     const actual = pomodoro.modeDurationSeconds(mode, settings);
     if (actual !== expected) {
       throw new Error(`modeDurationSeconds(${mode}) = ${actual}（期待値 ${expected}）`);
+    }
+  }
+});
+
+check('modeDurationSeconds: 長い休憩は設定した時間を使う（20 分 → 1200 秒）', () => {
+  const settings = {
+    noiseMinutes: 25,
+    silentMinutes: 5,
+    totalRounds: 4,
+    volume: 0.08,
+    longBreakMinutes: 20,
+    longBreakInterval: 4,
+  };
+  const actual = pomodoro.modeDurationSeconds('long', settings);
+  if (actual !== 20 * 60) {
+    throw new Error(`modeDurationSeconds(long) = ${actual}（期待値 ${20 * 60}）`);
+  }
+});
+
+check('breakAfterFocus: 間隔の倍数で長い休憩、最終ラウンドで終了、それ以外は短い休憩', () => {
+  const cases = [
+    // [完了ラウンド, 総ラウンド, 間隔, 期待値]
+    [1, 4, 4, 'short'],
+    [2, 4, 4, 'short'],
+    [3, 4, 4, 'short'],
+    [4, 4, 4, 'long'],
+    [4, 8, 4, 'long'],
+    [8, 8, 4, 'long'],
+    [5, 8, 4, 'short'],
+    [1, 2, 4, 'short'],
+    [2, 2, 4, 'complete'],
+    [2, 4, 2, 'long'],
+    [1, 4, 1, 'long'],
+    [1, 1, 4, 'complete'],
+  ];
+  for (const [round, total, interval, expected] of cases) {
+    const actual = pomodoro.breakAfterFocus(round, total, interval);
+    if (actual !== expected) {
+      throw new Error(`breakAfterFocus(${round}, ${total}, ${interval}) = ${actual}（期待値 ${expected}）`);
     }
   }
 });

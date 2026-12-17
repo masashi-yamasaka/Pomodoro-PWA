@@ -8,6 +8,7 @@ export type ModeSettings = {
   totalRounds: number;
   volume: number;
   longBreakMinutes: number;
+  longBreakInterval: number;
 };
 
 export const LONG_BREAK_MINUTES = 15;
@@ -24,7 +25,7 @@ export function formatTime(totalSeconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-/** モードに対応する秒数を返す。集中=ホワイトノイズ時間、短い休憩=無音時間、長い休憩=15分。 */
+/** モードに対応する秒数を返す。集中=ホワイトノイズ時間、短い休憩=無音時間、長い休憩=設定した長い休憩時間。 */
 export function modeDurationSeconds(mode: TimerMode, settings: ModeSettings): number {
   switch (mode) {
     case 'focus':
@@ -34,6 +35,25 @@ export function modeDurationSeconds(mode: TimerMode, settings: ModeSettings): nu
     case 'long':
       return settings.longBreakMinutes * 60;
   }
+}
+
+/**
+ * 集中ラウンド完了後の遷移を決める。完了ラウンド数が間隔の倍数なら長い休憩、
+ * 最終ラウンドなら終了、それ以外は短い休憩。最終ラウンドが間隔の倍数のときは
+ * 長い休憩を取ってから終了する（Issue #11 の仕様例に合わせる）。
+ */
+export function breakAfterFocus(
+  completedRound: number,
+  totalRounds: number,
+  longBreakInterval: number,
+): 'short' | 'long' | 'complete' {
+  if (completedRound % Math.max(1, longBreakInterval) === 0) {
+    return 'long';
+  }
+  if (completedRound >= totalRounds) {
+    return 'complete';
+  }
+  return 'short';
 }
 
 /** タイマーの残り秒から進行率（0〜1）を求める。合計秒数が 0 のときは 0 を返す。 */

@@ -331,6 +331,33 @@ async function run() {
     await page.locator('#noise-minutes').blur();
     check('25 に戻すと 25:00 になる', (await timeText(page)) === '25:00', await timeText(page));
 
+    console.log('--- 長い休憩の設定 ---');
+    check('長い休憩時間・間隔の入力がある（既定 15 分・4 ラウンド）',
+      (await page.locator('#long-break-minutes').inputValue()) === '15'
+      && (await page.locator('#long-break-interval').inputValue()) === '4');
+    await page.locator('#long-break-minutes').fill('20');
+    await page.locator('#long-break-minutes').blur();
+    await page.locator('nav.modes button.mode', { hasText: '長い休憩' }).click();
+    await expectTime('20:00');
+    await page.locator('#long-break-minutes').fill('15');
+    await page.locator('#long-break-minutes').blur();
+    await expectTime('15:00');
+    await page.locator('nav.modes button.mode', { hasText: '集中' }).first().click();
+    await expectTime('25:00');
+    await page.locator('button.btn-primary').click();
+    await page.waitForFunction(
+      () => document.querySelector('.timer-label b')?.textContent === '集中中',
+      undefined,
+      { timeout: 5000 },
+    );
+    check('実行中は長い休憩の入力が操作不可',
+      await page.locator('#long-break-minutes').isDisabled()
+      && await page.locator('#long-break-interval').isDisabled());
+    await page.locator('button.btn-secondary').click();
+    check('リセットで長い休憩の入力が再び操作可能',
+      await page.locator('#long-break-minutes').isEnabled()
+      && await page.locator('#long-break-interval').isEnabled());
+
     console.log('--- ちらつき防止とプログレスの連続移動 ---');
     await page.locator('#noise-minutes').fill('1');
     await page.locator('#noise-minutes').blur();
