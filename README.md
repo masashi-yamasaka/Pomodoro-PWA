@@ -95,8 +95,11 @@ npm test
 振る舞いテスト（vitest + jsdom、`scripts/behavior.test.tsx`）を一度に実行する
 （`npm run test:unit`）。続いて Playwright + Chromium によるブラウザテスト
 （`scripts/browser-test.mjs`、`npm run test:browser`）を実行する。
+そのあと SEO 検証（`scripts/test-seo.mjs`）と URL 整合性チェック
+（`scripts/check-seo-urls.mjs`）を実行する。
 ブラウザテストは `npm run build` 済みの成果物を `astro preview` で配信して検証する
 （`npm test` なら単体テスト内のビルドを再利用）。
+ドメイン変更時は `astro.config.mjs` の `site` と `public/robots.txt`・`public/sitemap.xml` の URL を同時に更新する。
 
 環境 notes（home-server）: Chromium の共有ライブラリ（libatk 等）が無いため、
 `~/pw-libs/usr/lib/x86_64-linux-gnu` に deb を展開してある場合、

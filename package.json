@@ -10,7 +10,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "astro": "astro",
-    "test": "node scripts/test.mjs && node scripts/browser-test.mjs",
+    "test": "node scripts/test.mjs && node scripts/browser-test.mjs && node scripts/test-seo.mjs",
     "test:unit": "node scripts/test.mjs",
     "test:browser": "node scripts/browser-test.mjs",
     "generate-types": "cf workers types"
