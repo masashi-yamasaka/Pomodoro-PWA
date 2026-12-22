@@ -9,29 +9,11 @@
  * 配信用 index.html の canonical / og:url / og:image / twitter:image を照合する。
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-
-function findHtmlFiles(dir, acc = []) {
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return acc;
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      findHtmlFiles(full, acc);
-    } else if (entry.name.endsWith('.html')) {
-      acc.push(full);
-    }
-  }
-  return acc;
-}
 
 export function resolveOutDir() {
   const candidates = [
@@ -39,11 +21,16 @@ export function resolveOutDir() {
     join(root, 'dist'),
   ];
   for (const dir of candidates) {
-    if (findHtmlFiles(dir).some((f) => f.endsWith('index.html'))) {
+    if (existsSync(join(dir, 'index.html'))) {
       return dir;
     }
   }
   return null;
+}
+
+export function resolveIndexHtml() {
+  const outDir = resolveOutDir();
+  return outDir ? join(outDir, 'index.html') : null;
 }
 
 function extractAttr(html, tagPattern) {
@@ -105,8 +92,8 @@ export function checkSeoUrls({ silent = false } = {}) {
   const sitemapText = readFileSync(join(root, 'public', 'sitemap.xml'), 'utf8');
   const sitemapLocs = [...sitemapText.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
 
-  const htmlPath = findHtmlFiles(outDir).find((f) => f.endsWith('index.html'));
-  const html = htmlPath ? readFileSync(htmlPath, 'utf8') : '';
+  const htmlPath = join(outDir, 'index.html');
+  const html = existsSync(htmlPath) ? readFileSync(htmlPath, 'utf8') : '';
   const canonical = extractCanonical(html);
   const ogUrl = extractMeta(html, 'property', 'og:url');
   const ogImage = extractMeta(html, 'property', 'og:image');

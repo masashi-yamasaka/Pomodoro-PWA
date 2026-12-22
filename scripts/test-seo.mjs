@@ -17,7 +17,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkSeoUrls, resolveOutDir } from './check-seo-urls.mjs';
+import { checkSeoUrls, resolveIndexHtml, resolveOutDir } from './check-seo-urls.mjs';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -45,27 +45,34 @@ function extractAll(html, pattern) {
   return [...html.matchAll(pattern)].map((m) => m[1]);
 }
 
+function parseAttrs(tag) {
+  const attrs = {};
+  for (const match of tag.matchAll(/([^\s=/>]+)\s*=\s*["']([^"']*)["']/g)) {
+    attrs[match[1].toLowerCase()] = match[2];
+  }
+  return attrs;
+}
+
 function extractCanonicals(html) {
-  const values = [
-    ...extractAll(html, /<link\b[^>]*\brel=["']canonical["'][^>]*\bhref=["']([^"']+)["'][^>]*>/gi),
-    ...extractAll(html, /<link\b[^>]*\bhref=["']([^"']+)["'][^>]*\brel=["']canonical["'][^>]*>/gi),
-  ];
-  return [...new Set(values)];
+  const values = [];
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const attrs = parseAttrs(match[0]);
+    if (attrs.rel === 'canonical') {
+      values.push(attrs.href ?? '');
+    }
+  }
+  return values;
 }
 
 function extractMetaAll(html, attr, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const values = [
-    ...extractAll(
-      html,
-      new RegExp(`<meta\\b[^>]*\\b${attr}=["']${escaped}["'][^>]*\\bcontent=["']([^"']+)["'][^>]*>`, 'gi'),
-    ),
-    ...extractAll(
-      html,
-      new RegExp(`<meta\\b[^>]*\\bcontent=["']([^"']+)["'][^>]*\\b${attr}=["']${escaped}["'][^>]*>`, 'gi'),
-    ),
-  ];
-  return [...new Set(values)];
+  const values = [];
+  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const attrs = parseAttrs(match[0]);
+    if (attrs[attr] === key) {
+      values.push(attrs.content ?? '');
+    }
+  }
+  return values;
 }
 
 function pngSize(buf) {
@@ -89,16 +96,77 @@ function robotsAllowsAll(text) {
   }
 }
 
+function parseTagAttrs(attrText) {
+  const attrs = {};
+  for (const match of attrText.matchAll(/([^\s=/>]+)\s*=\s*["']([^"']*)["']/g)) {
+    attrs[match[1]] = match[2];
+  }
+  return attrs;
+}
+
 function assertWellFormedSitemap(xml) {
-  const trimmed = xml.trim();
-  if (!trimmed.includes('<urlset') || !trimmed.includes('</urlset>')) {
-    throw new Error('urlset が無い');
+  const sitemapNs = 'http://www.sitemaps.org/schemas/sitemap/0.9';
+  let text = xml.replace(/^\uFEFF/, '').trim();
+  text = text.replace(/^<\?xml\b[^?]*\?>\s*/i, '');
+
+  const tokens = [];
+  const tagRe = /<\/?([A-Za-z_][\w.-]*)\b([^>]*)>/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tagRe.exec(text))) {
+    const between = text.slice(lastIndex, match.index);
+    if (between.trim()) {
+      tokens.push({ type: 'text', value: between.trim() });
+    }
+    const raw = match[0];
+    if (raw.endsWith('/>')) {
+      throw new Error('自己終了タグは許可しない');
+    }
+    tokens.push({
+      type: raw.startsWith('</') ? 'close' : 'open',
+      name: match[1],
+      attrs: match[2] || '',
+    });
+    lastIndex = match.index + raw.length;
   }
-  const opens = (trimmed.match(/<url>/g) || []).length;
-  const closes = (trimmed.match(/<\/url>/g) || []).length;
-  if (opens !== closes) {
-    throw new Error('url タグの対応が取れていない');
+  if (text.slice(lastIndex).trim()) {
+    throw new Error('sitemap の末尾に余分な内容がある');
   }
+
+  const expectToken = (index, type, name) => {
+    const token = tokens[index];
+    if (!token || token.type !== type || token.name !== name) {
+      throw new Error(`sitemap の構造が不正: ${name} の${type === 'open' ? '開始' : '終了'}タグが必要`);
+    }
+    return token;
+  };
+
+  if (tokens.length !== 7) {
+    throw new Error(`sitemap の要素構成が不正（token ${tokens.length}）`);
+  }
+
+  const urlsetOpen = expectToken(0, 'open', 'urlset');
+  const urlsetAttrs = parseTagAttrs(urlsetOpen.attrs);
+  if (urlsetAttrs.xmlns !== sitemapNs) {
+    throw new Error(`urlset の名前空間が不正: ${urlsetAttrs.xmlns ?? '(なし)'}`);
+  }
+  expectToken(1, 'open', 'url');
+  expectToken(2, 'open', 'loc');
+  const locText = tokens[3];
+  if (!locText || locText.type !== 'text' || !locText.value) {
+    throw new Error('loc の値が無い');
+  }
+  expectToken(4, 'close', 'loc');
+  expectToken(5, 'close', 'url');
+  expectToken(6, 'close', 'urlset');
+
+  const urlOpens = tokens.filter((token) => token.type === 'open' && token.name === 'url').length;
+  const locOpens = tokens.filter((token) => token.type === 'open' && token.name === 'loc').length;
+  if (urlOpens !== 1 || locOpens !== 1) {
+    throw new Error(`url と loc は各 1 件であること（url=${urlOpens}, loc=${locOpens}）`);
+  }
+
+  return locText.value;
 }
 
 console.log('--- seo ---');
@@ -117,7 +185,8 @@ if (!resolved) {
   process.exit(1);
 }
 
-const html = readFileSync(join(outDir, 'index.html'), 'utf8');
+const indexHtmlPath = resolveIndexHtml();
+const html = readFileSync(indexHtmlPath, 'utf8');
 const configText = readFileSync(join(root, 'astro.config.mjs'), 'utf8');
 const siteMatch = configText.match(/site:\s*["']([^"']+)["']/);
 const site = siteMatch ? siteMatch[1].replace(/\/$/, '') : '';
@@ -239,13 +308,9 @@ check('配信用 sitemap.xml がルート 1 件', () => {
     throw new Error('配信用成果物に sitemap.xml が無い');
   }
   const xml = readFileSync(sitemapPath, 'utf8');
-  assertWellFormedSitemap(xml);
-  const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  if (locs.length !== 1) {
-    throw new Error(`loc が ${locs.length} 件`);
-  }
-  if (locs[0] !== rootUrl) {
-    throw new Error(`loc 実際=${locs[0]} 期待=${rootUrl}`);
+  const loc = assertWellFormedSitemap(xml);
+  if (loc !== rootUrl) {
+    throw new Error(`loc 実際=${loc} 期待=${rootUrl}`);
   }
 });
 
