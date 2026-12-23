@@ -1,0 +1,40 @@
+---
+const title = 'White Loop | ホワイトノイズ対応ポモドーロタイマー';
+const description =
+	'ホワイトノイズと無音を組み合わせて集中する、シンプルなポモドーロタイマー。集中・短い休憩・長い休憩の時間や繰り返し回数を自由に設定できます。';
+
+if (!Astro.site) {
+	throw new Error('astro.config.mjs に site が設定されていません');
+}
+
+const canonical = new URL('/', Astro.site).href;
+const ogImage = new URL('/og-image.png', Astro.site).href;
+const jsonLd = {
+	'@context': 'https://schema.org',
+	'@type': 'WebApplication',
+	name: 'White Loop',
+	applicationCategory: 'UtilitiesApplication',
+	operatingSystem: 'Web',
+	description,
+	offers: {
+		'@type': 'Offer',
+		price: 0,
+		priceCurrency: 'JPY',
+	},
+};
+---
+
+<title>{title}</title>
+<meta name="description" content={description} />
+<link rel="canonical" href={canonical} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:type" content="website" />
+<meta property="og:url" content={canonical} />
+<meta property="og:image" content={ogImage} />
+<meta property="og:locale" content="ja_JP" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={ogImage} />
+<script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />

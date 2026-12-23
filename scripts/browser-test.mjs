@@ -327,14 +327,30 @@ async function run() {
     );
     check('スペースキーで一時停止できる', true);
     await page.locator('button.btn-secondary').click();
+    await page.waitForFunction(
+      () => document.querySelector('.timer-label b')?.textContent === '待機中'
+        && !document.querySelector('#noise-minutes')?.disabled,
+      undefined,
+      { timeout: 5000 },
+    );
 
     console.log('--- 待機中の設定変更が表示に追従する ---');
     await page.locator('#noise-minutes').fill('30');
     await page.locator('#noise-minutes').blur();
+    await page.waitForFunction(
+      () => document.querySelector('.time-value')?.textContent === '30:00',
+      undefined,
+      { timeout: 5000 },
+    ).catch(() => {});
     check('ホワイトノイズ時間を 30 にすると集中の表示が 30:00 になる',
       (await timeText(page)) === '30:00', await timeText(page));
     await page.locator('#noise-minutes').fill('25');
     await page.locator('#noise-minutes').blur();
+    await page.waitForFunction(
+      () => document.querySelector('.time-value')?.textContent === '25:00',
+      undefined,
+      { timeout: 5000 },
+    ).catch(() => {});
     check('25 に戻すと 25:00 になる', (await timeText(page)) === '25:00', await timeText(page));
 
     console.log('--- 長い休憩の設定 ---');
