@@ -45,19 +45,79 @@ function extractAll(html, pattern) {
   return [...html.matchAll(pattern)].map((m) => m[1]);
 }
 
+function findHtmlTags(html, tagName) {
+  const tags = [];
+  const lower = html.toLowerCase();
+  const open = `<${tagName.toLowerCase()}`;
+  let index = 0;
+  while (index < html.length) {
+    const start = lower.indexOf(open, index);
+    if (start === -1) break;
+    const boundary = html[start + open.length];
+    if (boundary && !/[\s/>]/.test(boundary)) {
+      index = start + 1;
+      continue;
+    }
+    let cursor = start + open.length;
+    let quote = null;
+    let end = -1;
+    while (cursor < html.length) {
+      const ch = html[cursor];
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        end = cursor;
+        break;
+      }
+      cursor += 1;
+    }
+    if (end === -1) break;
+    tags.push(html.slice(start, end + 1));
+    index = end + 1;
+  }
+  return tags;
+}
+
 function parseAttrs(tag) {
   const attrs = {};
-  for (const match of tag.matchAll(/([^\s=/>]+)\s*=\s*["']([^"']*)["']/g)) {
-    attrs[match[1].toLowerCase()] = match[2];
+  let cursor = 1;
+  while (cursor < tag.length && !/[\s/>]/.test(tag[cursor])) cursor += 1;
+  while (cursor < tag.length) {
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+    if (cursor >= tag.length || tag[cursor] === '>' || tag[cursor] === '/') break;
+    const nameStart = cursor;
+    while (cursor < tag.length && !/[\s=/>]/.test(tag[cursor])) cursor += 1;
+    const name = tag.slice(nameStart, cursor).toLowerCase();
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+    if (tag[cursor] !== '=') {
+      attrs[name] = '';
+      continue;
+    }
+    cursor += 1;
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+    const quote = tag[cursor];
+    if (quote !== '"' && quote !== "'") {
+      const valueStart = cursor;
+      while (cursor < tag.length && !/[\s>]/.test(tag[cursor])) cursor += 1;
+      attrs[name] = tag.slice(valueStart, cursor);
+      continue;
+    }
+    cursor += 1;
+    const valueStart = cursor;
+    while (cursor < tag.length && tag[cursor] !== quote) cursor += 1;
+    attrs[name] = tag.slice(valueStart, cursor);
+    if (tag[cursor] === quote) cursor += 1;
   }
   return attrs;
 }
 
 function extractCanonicals(html) {
   const values = [];
-  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
-    const attrs = parseAttrs(match[0]);
-    if (attrs.rel === 'canonical') {
+  for (const tag of findHtmlTags(html, 'link')) {
+    const attrs = parseAttrs(tag);
+    if ((attrs.rel ?? '').toLowerCase() === 'canonical') {
       values.push(attrs.href ?? '');
     }
   }
@@ -66,9 +126,10 @@ function extractCanonicals(html) {
 
 function extractMetaAll(html, attr, key) {
   const values = [];
-  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
-    const attrs = parseAttrs(match[0]);
-    if (attrs[attr] === key) {
+  const keyNorm = key.toLowerCase();
+  for (const tag of findHtmlTags(html, 'meta')) {
+    const attrs = parseAttrs(tag);
+    if ((attrs[attr] ?? '').toLowerCase() === keyNorm) {
       values.push(attrs.content ?? '');
     }
   }
@@ -96,77 +157,48 @@ function robotsAllowsAll(text) {
   }
 }
 
-function parseTagAttrs(attrText) {
-  const attrs = {};
-  for (const match of attrText.matchAll(/([^\s=/>]+)\s*=\s*["']([^"']*)["']/g)) {
-    attrs[match[1]] = match[2];
-  }
-  return attrs;
-}
-
 function assertWellFormedSitemap(xml) {
   const sitemapNs = 'http://www.sitemaps.org/schemas/sitemap/0.9';
-  let text = xml.replace(/^\uFEFF/, '').trim();
-  text = text.replace(/^<\?xml\b[^?]*\?>\s*/i, '');
+  let text = xml.replace(/^\uFEFF/, '');
+  text = text.replace(/^\s+/, '');
 
-  const tokens = [];
-  const tagRe = /<\/?([A-Za-z_][\w.-]*)\b([^>]*)>/g;
-  let lastIndex = 0;
-  let match;
-  while ((match = tagRe.exec(text))) {
-    const between = text.slice(lastIndex, match.index);
-    if (between.trim()) {
-      tokens.push({ type: 'text', value: between.trim() });
+  if (text.startsWith('<?xml')) {
+    const declMatch = text.match(/^<\?xml\b[\s\S]*?\?>/);
+    if (!declMatch) {
+      throw new Error('XML 宣言が不正');
     }
-    const raw = match[0];
-    if (raw.endsWith('/>')) {
-      throw new Error('自己終了タグは許可しない');
+    const decl = declMatch[0];
+    if (!/^<\?xml\s+version=(["'])1\.0\1(?:\s+encoding=(["'])UTF-8\2)?\s*\?>$/.test(decl)) {
+      throw new Error(`XML 宣言が不正: ${decl}`);
     }
-    tokens.push({
-      type: raw.startsWith('</') ? 'close' : 'open',
-      name: match[1],
-      attrs: match[2] || '',
-    });
-    lastIndex = match.index + raw.length;
-  }
-  if (text.slice(lastIndex).trim()) {
-    throw new Error('sitemap の末尾に余分な内容がある');
+    text = text.slice(decl.length);
+  } else if (text.startsWith('<?')) {
+    throw new Error('XML 宣言が不正');
   }
 
-  const expectToken = (index, type, name) => {
-    const token = tokens[index];
-    if (!token || token.type !== type || token.name !== name) {
-      throw new Error(`sitemap の構造が不正: ${name} の${type === 'open' ? '開始' : '終了'}タグが必要`);
-    }
-    return token;
-  };
-
-  if (tokens.length !== 7) {
-    throw new Error(`sitemap の要素構成が不正（token ${tokens.length}）`);
+  text = text.trim();
+  if (/\/\s*>/.test(text)) {
+    throw new Error('自己終了タグは許可しない');
   }
 
-  const urlsetOpen = expectToken(0, 'open', 'urlset');
-  const urlsetAttrs = parseTagAttrs(urlsetOpen.attrs);
-  if (urlsetAttrs.xmlns !== sitemapNs) {
-    throw new Error(`urlset の名前空間が不正: ${urlsetAttrs.xmlns ?? '(なし)'}`);
+  const bodyRe = new RegExp(
+    '^<urlset\\s+xmlns=(["\'])'
+      + sitemapNs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      + '\\1\\s*>'
+      + '\\s*<url\\s*>'
+      + '\\s*<loc\\s*>([^<]+)</loc\\s*>'
+      + '\\s*</url\\s*>'
+      + '\\s*</urlset\\s*>$',
+  );
+  const match = text.match(bodyRe);
+  if (!match) {
+    throw new Error('sitemap の固定形式が不正');
   }
-  expectToken(1, 'open', 'url');
-  expectToken(2, 'open', 'loc');
-  const locText = tokens[3];
-  if (!locText || locText.type !== 'text' || !locText.value) {
+  const loc = match[2];
+  if (!loc) {
     throw new Error('loc の値が無い');
   }
-  expectToken(4, 'close', 'loc');
-  expectToken(5, 'close', 'url');
-  expectToken(6, 'close', 'urlset');
-
-  const urlOpens = tokens.filter((token) => token.type === 'open' && token.name === 'url').length;
-  const locOpens = tokens.filter((token) => token.type === 'open' && token.name === 'loc').length;
-  if (urlOpens !== 1 || locOpens !== 1) {
-    throw new Error(`url と loc は各 1 件であること（url=${urlOpens}, loc=${locOpens}）`);
-  }
-
-  return locText.value;
+  return loc;
 }
 
 console.log('--- seo ---');
@@ -252,7 +284,18 @@ check('Twitter カードが summary_large_image で title / image が期待値',
 });
 
 check('JSON-LD が WebApplication の期待値', () => {
-  const blocks = extractAll(html, /<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
+  const blocks = [];
+  for (const tag of findHtmlTags(html, 'script')) {
+    const attrs = parseAttrs(tag);
+    if ((attrs.type ?? '').toLowerCase() !== 'application/ld+json') continue;
+    const start = html.indexOf(tag);
+    const openEnd = start + tag.length;
+    const close = html.toLowerCase().indexOf('</script>', openEnd);
+    if (close === -1) {
+      throw new Error('JSON-LD の終了タグが無い');
+    }
+    blocks.push(html.slice(openEnd, close));
+  }
   if (blocks.length !== 1) {
     throw new Error(`JSON-LD が ${blocks.length} 件`);
   }
