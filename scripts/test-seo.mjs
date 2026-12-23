@@ -45,10 +45,14 @@ function extractAll(html, pattern) {
   return [...html.matchAll(pattern)].map((m) => m[1]);
 }
 
+function asciiLower(text) {
+  return text.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
 function findHtmlTags(html, tagName) {
   const tags = [];
-  const lower = html.toLowerCase();
-  const open = `<${tagName.toLowerCase()}`;
+  const lower = asciiLower(html);
+  const open = `<${asciiLower(tagName)}`;
   let index = 0;
   while (index < html.length) {
     const start = lower.indexOf(open, index);
@@ -117,7 +121,11 @@ function extractCanonicals(html) {
   const values = [];
   for (const tag of findHtmlTags(html, 'link')) {
     const attrs = parseAttrs(tag);
-    if ((attrs.rel ?? '').toLowerCase() === 'canonical') {
+    const relTokens = (attrs.rel ?? '')
+      .split(/[ \t\n\r\f]+/)
+      .filter(Boolean)
+      .map((token) => token.toLowerCase());
+    if (relTokens.includes('canonical')) {
       values.push(attrs.href ?? '');
     }
   }
@@ -159,16 +167,19 @@ function robotsAllowsAll(text) {
 
 function assertWellFormedSitemap(xml) {
   const sitemapNs = 'http://www.sitemaps.org/schemas/sitemap/0.9';
-  let text = xml.replace(/^\uFEFF/, '');
-  text = text.replace(/^\s+/, '');
+  const xmlWs = '[ \\t\\n\\r]';
+  let text = xml.startsWith('\uFEFF') ? xml.slice(1) : xml;
 
   if (text.startsWith('<?xml')) {
-    const declMatch = text.match(/^<\?xml\b[\s\S]*?\?>/);
+    const declMatch = text.match(/^<\?xml[\s\S]*?\?>/);
     if (!declMatch) {
       throw new Error('XML 宣言が不正');
     }
     const decl = declMatch[0];
-    if (!/^<\?xml\s+version=(["'])1\.0\1(?:\s+encoding=(["'])UTF-8\2)?\s*\?>$/.test(decl)) {
+    const declRe = new RegExp(
+      `^<\\?xml${xmlWs}+version=(["'])1\\.0\\1(?:${xmlWs}+encoding=(["'])UTF-8\\2)?${xmlWs}*\\?>$`,
+    );
+    if (!declRe.test(decl)) {
       throw new Error(`XML 宣言が不正: ${decl}`);
     }
     text = text.slice(decl.length);
@@ -176,19 +187,19 @@ function assertWellFormedSitemap(xml) {
     throw new Error('XML 宣言が不正');
   }
 
-  text = text.trim();
-  if (/\/\s*>/.test(text)) {
+  if (/\/[ \t\n\r]*>/.test(text)) {
     throw new Error('自己終了タグは許可しない');
   }
 
   const bodyRe = new RegExp(
-    '^<urlset\\s+xmlns=(["\'])'
+    `^${xmlWs}*<urlset${xmlWs}+xmlns=(["'])`
       + sitemapNs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      + '\\1\\s*>'
-      + '\\s*<url\\s*>'
-      + '\\s*<loc\\s*>([^<]+)</loc\\s*>'
-      + '\\s*</url\\s*>'
-      + '\\s*</urlset\\s*>$',
+      + `\\1${xmlWs}*>`
+      + `${xmlWs}*<url${xmlWs}*>`
+      + `${xmlWs}*<loc${xmlWs}*>([^<]+)</loc${xmlWs}*>`
+      + `${xmlWs}*</url${xmlWs}*>`
+      + `${xmlWs}*</urlset${xmlWs}*>`
+      + `${xmlWs}*$`,
   );
   const match = text.match(bodyRe);
   if (!match) {
@@ -290,7 +301,7 @@ check('JSON-LD が WebApplication の期待値', () => {
     if ((attrs.type ?? '').toLowerCase() !== 'application/ld+json') continue;
     const start = html.indexOf(tag);
     const openEnd = start + tag.length;
-    const close = html.toLowerCase().indexOf('</script>', openEnd);
+    const close = asciiLower(html).indexOf('</script>', openEnd);
     if (close === -1) {
       throw new Error('JSON-LD の終了タグが無い');
     }
