@@ -15,14 +15,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: npm test
-        run: |
-          set +e
-          npm test 2>&1 | tee npm-test.log
-          status=${PIPESTATUS[0]}
-          if [ "$status" -ne 0 ]; then
-            grep -E 'FAIL |Error:|error:|ECONNREFUSED|Cannot find|ELIFECYCLE' npm-test.log | head -40 | while IFS= read -r line; do
-              echo "::error::${line:0:400}"
-            done
-          fi
-          exit "$status"
+      - run: npm test
